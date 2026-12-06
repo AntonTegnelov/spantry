@@ -1,9 +1,0 @@
-.git
-.env
-.env.*
-!.env.example
-.gradle/
-build/
-.vscode
-.cursor
-.aider*
