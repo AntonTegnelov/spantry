@@ -3,3 +3,7 @@
 Spantry tracks the food in the home and plans what to cook with it: inventory with expiry, recipes, a rotation of batch-cooked dishes, the meal plan and the shopping list. It works together with Athenus, which owns the calendar.
 
 It is being rebuilt in Rust from scratch. The goals are in [docs/vision.md](docs/vision.md) and the build order in [docs/plan.md](docs/plan.md). The earlier Java implementation is kept on the `old-java-backup` branch.
+
+## Development
+
+The Rust toolchain is pinned in `mise.toml`. With [mise](https://mise.jdx.dev) installed, `mise install` sets it up and `mise exec -- cargo test --workspace` runs the tests. [CLAUDE.md](CLAUDE.md) lists the full set of checks.

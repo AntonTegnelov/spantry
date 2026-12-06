@@ -55,7 +55,7 @@ crates/
   spantry-domain/   types, rules, planning; traits for every external system
   spantry-sqlite/   Store implementation and migrations
   spantry-cli/      clap binary; composition root for local use
-  spantry-server/   axum HTTP API; composition root for the running service
+  spantry-server/   axum HTTP API; composition root for the running service (from step 5)
 ```
 
 Further adapter crates (vision model, ICA, Athenus, MCP) are added when their step starts, not before.
@@ -69,10 +69,6 @@ Further adapter crates (vision model, ICA, Athenus, MCP) are added when their st
 ## Steps
 
 Each step is a usable vertical slice, verified and merged before the next starts.
-
-### 0. Scaffold
-
-Cargo workspace with the four crates, `mise.toml`, `.gitignore`, `.gitattributes` (LF), CI workflow, `CLAUDE.md` with the commands, and a README. Nothing behavioural.
 
 ### 1. Inventory with expiry
 
