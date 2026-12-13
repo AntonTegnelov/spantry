@@ -5,7 +5,11 @@ use std::fmt::Write;
 use clap::Subcommand;
 use spantry_domain::recipe::{Cookbook, Ingredient, Recipe, RecipeName, RecipeStore, Tag};
 
+use spantry_domain::inventory::{Clock, Store};
+use spantry_domain::kitchen::{Kitchen, PlanStore};
+
 use crate::Failure;
+use crate::kitchen::render_rotation;
 use crate::render::table;
 
 #[derive(Subcommand)]
@@ -68,22 +72,13 @@ pub fn execute_recipe<S: RecipeStore>(
     })
 }
 
-pub fn execute_rotation<S: RecipeStore>(
+pub fn execute_rotation<S: Store + RecipeStore + PlanStore, C: Clock>(
     cookbook: &Cookbook<S>,
+    kitchen: &Kitchen<S, C>,
     command: RotationCommand,
 ) -> Result<String, Failure> {
     Ok(match command {
-        RotationCommand::List => {
-            let rotation = cookbook.rotation()?;
-            if rotation.is_empty() {
-                "The rotation is empty.\n".to_owned()
-            } else {
-                rotation
-                    .iter()
-                    .map(|name| name.to_string() + "\n")
-                    .collect()
-            }
-        }
+        RotationCommand::List => render_rotation(&kitchen.rotation()?),
         RotationCommand::Add { name } => {
             let name = RecipeName::new(&name)?;
             cookbook.add_to_rotation(&name)?;

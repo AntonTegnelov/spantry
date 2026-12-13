@@ -33,6 +33,12 @@ The shelf-life table is data (category by location by opened state), seeded with
 
 The hardest part of the domain. A receipt says "Mjölk 1,5 l", a recipe says "2 dl mjölk" and "3 ägg", a pack of minced meat says "500 g". The domain needs a quantity type with a dimension (mass, volume, count) and per-product conversions where dimensions meet (one egg is about 60 g, one can is 400 g). Getting this right early decides whether the shopping list can be trusted. Quantities count thousandths of a gram, millilitre or piece, so half a teaspoon or half an onion is exact, and they parse Swedish kitchen units (dl, msk, tsk, krm) and fractions (½, 1/2). A per-product conversion (`spantry conversion set ägg "1 st" "60 g"`) links two dimensions in both directions. Without one, combining dimensions is an error, never a guess.
 
+### Cooking and planning
+
+Cooking is recorded as a fact: `spantry cook chili --freeze 4` takes the ingredients from stock (soonest expiry first, through conversions), stores the portions as a `cooked` item in the fridge and the freezer, and records a session that the rotation's "last cooked" is derived from. Ingredients that are not in stock, such as untracked spices, do not stop it; they are reported.
+
+A plan meets a demand of portions over some days (`spantry plan new --portions 10`). Cooked portions in stock count first. Then rotation dishes are added a batch at a time in turn, ranked by how many of their ingredients expire within the demand and then by how long ago they were cooked, and portions the fridge cannot keep until they are eaten are marked for the freezer. There is one current plan; planning again replaces it, and cooking a planned dish marks it done.
+
 ### Storage and hosting
 
 Single user, single home: SQLite in one file, accessed through a repository trait so tests use the real schema on a temporary database. One server process owns the database; the CLI calls the domain directly through the same composition root.
@@ -70,10 +76,6 @@ Further adapter crates (vision model, ICA, Athenus, MCP) are added when their st
 ## Steps
 
 Each step is a usable vertical slice, verified and merged before the next starts.
-
-### 3. Meal plan and cooking sessions
-
-Demand entered by hand for now (for example "5 lunches and 3 dinners next week"). Spantry proposes which batch dishes to cook and when, preferring ingredients that expire soon and keeping the rotation varied. Recording a cooking session deducts ingredients and adds dish portions, and it is what the rotation's "last cooked" is derived from. Eating a portion deducts it.
 
 ### 4. Shopping list
 
