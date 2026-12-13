@@ -134,3 +134,50 @@ fn a_conversion_lets_an_item_counted_in_pieces_be_eaten_by_weight() {
     assert_eq!(set, "1 st ägg is 60 g\n");
     assert!(eaten.starts_with("Left: #1 ägg (10 st)"), "{eaten}");
 }
+
+#[test]
+fn a_recipe_is_added_shown_and_put_into_the_rotation() {
+    let database = Database::new("recipe");
+
+    let added = stdout(&spantry(
+        &database,
+        &[
+            "recipe",
+            "add",
+            "Chili",
+            "-p",
+            "6",
+            "-t",
+            "matlåda",
+            "-i",
+            "500 g köttfärs",
+            "-i",
+            "½ tsk salt",
+        ],
+    ));
+    let rotation = stdout(&spantry(&database, &["rotation", "add", "chili"]));
+    let listed = stdout(&spantry(&database, &["rotation", "list"]));
+
+    assert_eq!(
+        added,
+        "Added chili (6 portions; batch)\n  500 g köttfärs\n  2,5 ml salt\n"
+    );
+    assert_eq!(rotation, "chili is in the rotation\n");
+    assert_eq!(listed, "chili\n");
+}
+
+#[test]
+fn a_recipe_without_ingredients_is_refused_by_the_command_line() {
+    let database = Database::new("recipe-refused");
+
+    let output = spantry(
+        &database,
+        &["recipe", "add", "Chili", "-p", "6", "-t", "batch"],
+    );
+
+    assert!(!output.status.success());
+    assert_eq!(
+        stdout(&spantry(&database, &["recipe", "list"])),
+        "No recipes.\n"
+    );
+}
