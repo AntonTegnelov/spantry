@@ -8,6 +8,8 @@ Food inventory and meal planning, in Rust. Read [docs/vision.md](docs/vision.md)
 - `crates/spantry-sqlite`: the SQLite store.
 - `crates/spantry-cli`: the `spantry` binary, a thin surface and composition root.
 
+SQL migrations live in `crates/spantry-sqlite/migrations` and run in the order of `MIGRATIONS` in its `src/lib.rs`. Add a new numbered file there; never edit one that has been applied.
+
 ## Commands
 
 The toolchain is pinned in `mise.toml`; run everything through it.
@@ -18,4 +20,4 @@ mise exec -- cargo clippy --workspace --all-targets --locked -- -D warnings
 mise exec -- cargo test --workspace --locked
 ```
 
-All three must be clean before a PR is marked ready.
+All three must be clean before a PR is marked ready. To try the CLI against a throwaway database: `mise exec -- cargo run -q -p spantry-cli -- --db /tmp/try.db list`.

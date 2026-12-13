@@ -23,14 +23,15 @@ This makes Spantry useful before any egress hardware exists, and makes speech a 
 An item's expiry is derived, not typed in:
 
 - Unopened: the printed best-before date when known, otherwise a default shelf life for the product category and storage location.
-- Opened: the earlier of the printed date and the opening date plus the category's opened shelf life for that location.
-- Moving an item (fridge to freezer) recomputes it.
+- Opened: the opening date plus the category's opened shelf life for that location, but never later than the item would have lasted unopened.
+- In the freezer: the freezing date plus the category's freezer shelf life; the printed date no longer applies.
+- Moving an item restarts its storage date, so the expiry is recomputed for the new location.
 
-The shelf-life table is data (category by location by opened state), seeded from Livsmedelsverket guidance, and editable without code changes.
+The shelf-life table is data (category by location by opened state), seeded with rough starting values and edited with `spantry shelf-life set`. Its categories are the only valid ones, which catches typos. Expiry is derived on every read, so a changed shelf life applies to items already stored.
 
 ### Quantities and units
 
-The hardest part of the domain. A receipt says "Mjölk 1,5 l", a recipe says "2 dl mjölk" and "3 ägg", a pack of minced meat says "500 g". The domain needs a quantity type with a dimension (mass, volume, count) and per-product conversions where dimensions meet (one egg is about 60 g, one can is 400 g). Getting this right early decides whether the shopping list can be trusted. It is built in step 1 and kept strict: a quantity that cannot be converted is an error to surface, never a guess.
+The hardest part of the domain. A receipt says "Mjölk 1,5 l", a recipe says "2 dl mjölk" and "3 ägg", a pack of minced meat says "500 g". The domain needs a quantity type with a dimension (mass, volume, count) and per-product conversions where dimensions meet (one egg is about 60 g, one can is 400 g). Getting this right early decides whether the shopping list can be trusted. The quantity type exists (whole grams, millilitres or pieces, with Swedish kitchen units such as dl, msk and krm) and is strict: subtracting across dimensions is an error, never a guess. The per-product conversions come with recipes in step 2, which is the first place dimensions meet.
 
 ### Storage and hosting
 
@@ -64,19 +65,15 @@ Further adapter crates (vision model, ICA, Athenus, MCP) are added when their st
 
 - Rust stable, edition 2024, pinned in `mise.toml`.
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` in CI on every PR (the workflow waits on issue #5; until then they run locally before every merge).
-- Libraries: `serde`, `thiserror` for the error hierarchy, `tracing` for logs, `clap` for the CLI, `axum` and `tokio` for the server, `sqlx` with SQLite for storage (checked queries, built-in migrations), `chrono` for dates (the most established choice).
+- Libraries: `serde`, `thiserror` for the error hierarchy, `tracing` for logs, `clap` for the CLI, `axum` and `tokio` for the server, `rusqlite` with bundled SQLite for storage (synchronous and simple for a single-user store; numbered SQL migrations tracked by `user_version`), `chrono` for dates (the most established choice).
 
 ## Steps
 
 Each step is a usable vertical slice, verified and merged before the next starts.
 
-### 1. Inventory with expiry
-
-Products, categories, storage locations, quantities with units, opened state. Add, list (sorted by expiry), open, move, consume a quantity, discard. Shelf-life table seeded for the common categories. CLI only.
-
 ### 2. Recipes and the batch rotation
 
-Recipes with ingredient quantities and yield in portions. Recipe tags for the three kinds of cooking: batch dish, solo meal, dinner party course. The rotation: the set of batch dishes in use and how recently each was cooked.
+Recipes with ingredient quantities and yield in portions, and the per-product conversions between mass, volume and count that recipes need (one egg is about 60 g). Recipe tags for the three kinds of cooking: batch dish, solo meal, dinner party course. The rotation: the set of batch dishes in use and how recently each was cooked.
 
 ### 3. Meal plan and cooking sessions
 

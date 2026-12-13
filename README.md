@@ -7,3 +7,15 @@ It is being rebuilt in Rust from scratch. The goals are in [docs/vision.md](docs
 ## Development
 
 The Rust toolchain is pinned in `mise.toml`. With [mise](https://mise.jdx.dev) installed, `mise install` sets it up and `mise exec -- cargo test --workspace --locked` runs the tests. [CLAUDE.md](CLAUDE.md) lists the full set of checks.
+
+## Usage
+
+```
+spantry add mjölk "1,5 l" --category dairy --best-before 2026-12-20
+spantry add köttfärs 500g --category meat --in frys
+spantry list
+spantry eat 1 "2 dl"
+spantry shelf-life list
+```
+
+`spantry --help` lists every command. The database lives in the XDG data directory unless `--db` or `SPANTRY_DB` points elsewhere.

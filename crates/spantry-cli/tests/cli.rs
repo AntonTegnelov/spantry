@@ -1,0 +1,121 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// A database file of its own for one test, removed when the test ends.
+struct Database(PathBuf);
+
+impl Database {
+    fn new(test: &str) -> Self {
+        let directory =
+            std::env::temp_dir().join(format!("spantry-cli-{}-{test}", std::process::id()));
+        Database(directory.join("spantry.db"))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Database {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
+    }
+}
+
+fn spantry(database: &Database, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_spantry"))
+        .arg("--db")
+        .arg(database.path())
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn stdout(output: &Output) -> String {
+    assert!(
+        output.status.success(),
+        "failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+#[test]
+fn an_added_item_shows_up_in_the_list_and_disappears_when_eaten_up() {
+    let database = Database::new("flow");
+
+    let added = stdout(&spantry(
+        &database,
+        &["add", "Mjölk", "1,5 l", "-c", "dairy", "-b", "2099-01-01"],
+    ));
+    let listed = stdout(&spantry(&database, &["list"]));
+    let eaten = stdout(&spantry(&database, &["eat", "1", "2 dl"]));
+    let finished = stdout(&spantry(&database, &["eat", "1"]));
+    let empty = stdout(&spantry(&database, &["list"]));
+
+    assert!(
+        added.starts_with("Added #1 mjölk (1,5 l) in the fridge, expires 2099-01-01 (in "),
+        "{added}"
+    );
+    assert!(
+        listed
+            .lines()
+            .nth(1)
+            .unwrap()
+            .starts_with("1   mjölk    1,5 l     fridge  unopened"),
+        "{listed}"
+    );
+    assert!(
+        eaten.starts_with("Left: #1 mjölk (1,3 l) in the fridge"),
+        "{eaten}"
+    );
+    assert_eq!(finished, "Finished #1 mjölk (1,3 l)\n");
+    assert_eq!(empty, "Nothing stored.\n");
+}
+
+#[test]
+fn a_refused_command_explains_why_on_stderr_and_exits_non_zero() {
+    let database = Database::new("refused");
+
+    let output = spantry(&database, &["eat", "7"]);
+
+    assert!(!output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "spantry: no item with id 7\n"
+    );
+}
+
+#[test]
+fn input_that_does_not_parse_is_rejected_before_anything_is_stored() {
+    let database = Database::new("parse");
+
+    let bad_unit = spantry(&database, &["add", "mjölk", "2 cups", "-c", "dairy"]);
+    let bad_place = spantry(
+        &database,
+        &["add", "mjölk", "1 l", "-c", "dairy", "--in", "garage"],
+    );
+
+    assert!(!bad_unit.status.success());
+    assert!(!bad_place.status.success());
+    assert_eq!(stdout(&spantry(&database, &["list"])), "Nothing stored.\n");
+}
+
+#[test]
+fn a_changed_shelf_life_is_shown_in_the_table() {
+    let database = Database::new("shelf-life");
+
+    let set = stdout(&spantry(
+        &database,
+        &["shelf-life", "set", "dairy", "kyl", "opened", "4"],
+    ));
+    let table = stdout(&spantry(&database, &["shelf-life", "list"]));
+
+    assert_eq!(set, "dairy keeps 4 days opened in the fridge\n");
+    assert!(
+        table.lines().any(|line| line
+            .split_whitespace()
+            .eq(["dairy", "fridge", "opened", "4"])),
+        "{table}"
+    );
+}
