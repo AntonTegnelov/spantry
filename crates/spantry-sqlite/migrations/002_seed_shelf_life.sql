@@ -37,6 +37,8 @@ INSERT INTO shelf_life (category, location, opened, days) VALUES
     ('dry goods', 'pantry', 0, 365),
     ('dry goods', 'pantry', 1, 180),
     ('canned', 'pantry', 0, 730),
+    ('canned', 'pantry', 1, 1),
+    ('canned', 'fridge', 0, 730),
     ('canned', 'fridge', 1, 3),
     ('cooked', 'fridge', 0, 3),
     ('cooked', 'fridge', 1, 3),

@@ -81,6 +81,8 @@ pub enum QuantityError {
     Malformed(String),
     #[error("unknown unit {0:?}; known units are kg, hg, g, l, dl, cl, msk, tsk, krm, ml and st")]
     UnknownUnit(String),
+    #[error("{0:?} is nothing; give an amount above zero")]
+    Zero(String),
     #[error("{0:?} is finer than the smallest unit (1 g, 1 ml or 1 st)")]
     TooPrecise(String),
     #[error(
@@ -157,11 +159,11 @@ impl FromStr for Quantity {
             .find(|c: char| !(c.is_ascii_digit() || c == ',' || c == '.'))
             .ok_or_else(malformed)?;
         let (number, unit) = trimmed.split_at(split);
-        let unit = unit.trim();
+        let unit = unit.trim().to_lowercase();
         let &(_, dimension, factor) = UNITS
             .iter()
             .find(|(name, _, _)| *name == unit)
-            .ok_or_else(|| QuantityError::UnknownUnit(unit.to_owned()))?;
+            .ok_or_else(|| QuantityError::UnknownUnit(unit.clone()))?;
 
         let (whole, fraction) = match number.split_once([',', '.']) {
             Some((whole, fraction)) => (whole, fraction),
@@ -183,6 +185,9 @@ impl FromStr for Quantity {
             }
             scale /= 10;
             amount = amount.checked_add(digit * scale).ok_or_else(malformed)?;
+        }
+        if amount == 0 {
+            return Err(QuantityError::Zero(text.to_owned()));
         }
         Ok(Quantity::new(dimension, amount))
     }

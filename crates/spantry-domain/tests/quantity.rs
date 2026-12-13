@@ -70,3 +70,20 @@ fn subtracting_more_than_is_there_is_an_error() {
 
     assert!(matches!(result, Err(QuantityError::NotEnough { .. })));
 }
+
+#[test]
+fn units_are_matched_regardless_of_case() {
+    assert_eq!(q("1 L"), q("1 l"));
+    assert_eq!(q("2 St"), q("2 st"));
+}
+
+#[test]
+fn a_zero_amount_is_not_a_quantity_of_food() {
+    for text in ["0 l", "0,0 g", "0 st"] {
+        assert_eq!(
+            text.parse::<Quantity>(),
+            Err(QuantityError::Zero(text.to_owned())),
+            "{text}"
+        );
+    }
+}

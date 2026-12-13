@@ -4,7 +4,7 @@ CREATE TABLE products (
 ) STRICT;
 
 CREATE TABLE items (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     product TEXT NOT NULL REFERENCES products (name),
     amount INTEGER NOT NULL CHECK (amount > 0),
     unit TEXT NOT NULL CHECK (unit IN ('g', 'ml', 'st')),

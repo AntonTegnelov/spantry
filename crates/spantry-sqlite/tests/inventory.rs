@@ -7,7 +7,7 @@ use spantry_domain::inventory::{
     AddItem, Category, Clock, Consumed, Inventory, InventoryError, ItemId, ItemView, ProductName,
     ShelfLife,
 };
-use spantry_domain::quantity::{Quantity, QuantityError};
+use spantry_domain::quantity::{Dimension, Quantity, QuantityError};
 use spantry_sqlite::SqliteStore;
 
 /// A clock the test moves by hand.
@@ -294,4 +294,57 @@ fn the_database_file_keeps_items_between_openings() {
 
     std::fs::remove_dir_all(&directory).unwrap();
     assert_eq!(reopened, vec![added]);
+}
+
+#[test]
+fn a_product_cannot_silently_change_category() {
+    let (inventory, _) = inventory();
+    let eggs = inventory
+        .add(request("ägg", Some("eggs"), "6 st", Location::Fridge))
+        .unwrap();
+
+    let result = inventory.add(request("ägg", Some("bread"), "6 st", Location::Pantry));
+
+    assert!(matches!(
+        result,
+        Err(InventoryError::CategoryConflict { .. })
+    ));
+    assert_eq!(inventory.list().unwrap(), vec![eggs]);
+}
+
+#[test]
+fn eating_nothing_is_refused_and_leaves_the_item_unopened() {
+    let (inventory, _) = inventory();
+    let added = inventory.add(milk()).unwrap();
+
+    let result = inventory.consume(added.item.id, Some(Quantity::new(Dimension::Volume, 0)));
+
+    assert!(matches!(result, Err(InventoryError::NothingTaken(_))));
+    assert_eq!(inventory.list().unwrap(), vec![added]);
+}
+
+#[test]
+fn a_can_from_the_pantry_can_be_opened_and_moved_to_the_fridge() {
+    let (inventory, _) = inventory();
+    let id = inventory
+        .add(request("majs", Some("canned"), "1 st", Location::Pantry))
+        .unwrap()
+        .item
+        .id;
+
+    inventory.open(id).unwrap();
+    let moved = inventory.move_to(id, Location::Fridge).unwrap();
+
+    assert_eq!(moved.item.facts.location, Location::Fridge);
+}
+
+#[test]
+fn an_id_is_never_handed_out_twice() {
+    let (inventory, _) = inventory();
+    let first = inventory.add(milk()).unwrap().item.id;
+    inventory.consume(first, None).unwrap();
+
+    let second = inventory.add(milk()).unwrap().item.id;
+
+    assert_ne!(first, second);
 }

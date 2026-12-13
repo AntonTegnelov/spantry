@@ -4,7 +4,7 @@ use std::fmt;
 
 use chrono::NaiveDate;
 
-use crate::expiry::{ExpiryError, Location, StorageFacts, expires_on};
+use crate::expiry::{ExpiryError, Location, ShelfLifeDays, StorageFacts, expires_on};
 use crate::quantity::{Quantity, QuantityError};
 
 /// The current date, as the household sees it.
@@ -180,6 +180,12 @@ pub trait Store {
 pub enum InventoryError {
     #[error("{0} has not been stored before; give its category")]
     CategoryNeeded(ProductName),
+    #[error("{product} is already stored as {stored}, not {given}")]
+    CategoryConflict {
+        product: ProductName,
+        stored: Category,
+        given: Category,
+    },
     #[error("unknown category {category}; known categories are: {known}")]
     UnknownCategory { category: Category, known: String },
     #[error(
@@ -191,6 +197,15 @@ pub enum InventoryError {
         location: Location,
         opened: bool,
     },
+    #[error(
+        "the shelf life of {category} in the {location} reaches past the last representable date"
+    )]
+    ExpiryOutOfRange {
+        category: Category,
+        location: Location,
+    },
+    #[error("taking nothing from item {0} changes nothing")]
+    NothingTaken(ItemId),
     #[error("no item with id {0}")]
     ItemNotFound(ItemId),
     #[error("item {0} is already opened")]
@@ -245,8 +260,14 @@ impl<S: Store, C: Clock> Inventory<S, C> {
         let shelf_lives = self.store.shelf_lives()?;
         let known_category = self.store.product_category(&request.product)?;
         let category = match (request.category, known_category) {
-            (Some(category), _) => category,
-            (None, Some(known)) => known,
+            (Some(given), Some(stored)) if given != stored => {
+                return Err(InventoryError::CategoryConflict {
+                    product: request.product,
+                    stored,
+                    given,
+                });
+            }
+            (Some(category), _) | (None, Some(category)) => category,
             (None, None) => return Err(InventoryError::CategoryNeeded(request.product)),
         };
         if !shelf_lives.iter().any(|row| row.category == category) {
@@ -343,6 +364,7 @@ impl<S: Store, C: Clock> Inventory<S, C> {
     ) -> Result<Consumed, InventoryError> {
         let mut item = self.find(id)?;
         let remaining = match quantity {
+            Some(taken) if taken.is_zero() => return Err(InventoryError::NothingTaken(id)),
             Some(taken) => item.quantity.checked_sub(taken)?,
             None => Quantity::new(item.quantity.dimension(), 0),
         };
@@ -410,19 +432,30 @@ impl<S: Store, C: Clock> Inventory<S, C> {
         facts: &StorageFacts,
         shelf_lives: &[ShelfLife],
     ) -> Result<(NaiveDate, i64), InventoryError> {
-        let opened = facts.is_opened();
-        let days = shelf_lives
-            .iter()
-            .find(|row| {
-                &row.category == category && row.location == facts.location && row.opened == opened
-            })
-            .map(|row| row.days);
-        let expires = expires_on(facts, days).map_err(|ExpiryError::MissingShelfLife| {
-            InventoryError::MissingShelfLife {
+        let days = |opened: bool| {
+            shelf_lives
+                .iter()
+                .find(|row| {
+                    &row.category == category
+                        && row.location == facts.location
+                        && row.opened == opened
+                })
+                .map(|row| row.days)
+        };
+        let shelf_life = ShelfLifeDays {
+            unopened: days(false),
+            opened: days(true),
+        };
+        let expires = expires_on(facts, shelf_life).map_err(|error| match error {
+            ExpiryError::MissingShelfLife { opened } => InventoryError::MissingShelfLife {
                 category: category.clone(),
                 location: facts.location,
                 opened,
-            }
+            },
+            ExpiryError::OutOfRange => InventoryError::ExpiryOutOfRange {
+                category: category.clone(),
+                location: facts.location,
+            },
         })?;
         Ok((expires, (expires - self.clock.today()).num_days()))
     }

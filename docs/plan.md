@@ -23,7 +23,7 @@ This makes Spantry useful before any egress hardware exists, and makes speech a 
 An item's expiry is derived, not typed in:
 
 - Unopened: the printed best-before date when known, otherwise a default shelf life for the product category and storage location.
-- Opened: the earlier of the printed date and the opening date plus the category's opened shelf life for that location.
+- Opened: the opening date plus the category's opened shelf life for that location, but never later than the item would have lasted unopened.
 - In the freezer: the freezing date plus the category's freezer shelf life; the printed date no longer applies.
 - Moving an item restarts its storage date, so the expiry is recomputed for the new location.
 

@@ -73,44 +73,61 @@ impl StorageFacts {
     }
 }
 
+/// A category's shelf lives in one location, in days.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShelfLifeDays {
+    pub unopened: Option<u32>,
+    pub opened: Option<u32>,
+}
+
 /// Why no expiry date could be worked out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ExpiryError {
-    #[error("no shelf life is known for this category in this location and state")]
-    MissingShelfLife,
+    #[error("no shelf life is known for this category in this location when {}", if *.opened { "opened" } else { "unopened" })]
+    MissingShelfLife { opened: bool },
+    #[error("the shelf life reaches past the last representable date")]
+    OutOfRange,
 }
 
 /// The date `facts` describes an item as expiring on.
 ///
-/// `shelf_life_days` is the category's shelf life for the item's location and
-/// opened state. The rules:
-/// - In the freezer, the shelf life counts from the day the item was frozen;
-///   the printed date no longer applies.
-/// - Unopened, the printed date when there is one, otherwise the shelf life
-///   counted from the day the item was stored.
-/// - Opened, the shelf life counted from the opening day, but never later than
-///   the printed date.
+/// `shelf_life` holds the category's shelf lives in the item's location. The
+/// rules:
+/// - In the freezer, the shelf life for the item's state counts from the day
+///   it was frozen; the printed date no longer applies.
+/// - Unopened, the printed date when there is one, otherwise the unopened
+///   shelf life counted from the day the item was stored.
+/// - Opened, the opened shelf life counted from the opening day, but never
+///   later than the item would have lasted unopened: the printed date, or
+///   without one, the unopened shelf life from the day it was stored.
 ///
 /// # Errors
-/// [`ExpiryError::MissingShelfLife`] when the rule needs a shelf life and
-/// `shelf_life_days` is `None`.
+/// [`ExpiryError::MissingShelfLife`] when the rule needs a shelf life that is
+/// `None`, and [`ExpiryError::OutOfRange`] when the date would overflow.
 pub fn expires_on(
     facts: &StorageFacts,
-    shelf_life_days: Option<u32>,
+    shelf_life: ShelfLifeDays,
 ) -> Result<NaiveDate, ExpiryError> {
-    let after = |start: NaiveDate| {
-        let days = shelf_life_days.ok_or(ExpiryError::MissingShelfLife)?;
-        Ok(start + Days::new(u64::from(days)))
+    let after = |start: NaiveDate, opened: bool| {
+        let days = if opened {
+            shelf_life.opened
+        } else {
+            shelf_life.unopened
+        };
+        let days = days.ok_or(ExpiryError::MissingShelfLife { opened })?;
+        start
+            .checked_add_days(Days::new(u64::from(days)))
+            .ok_or(ExpiryError::OutOfRange)
     };
     if facts.location == Location::Freezer {
-        return after(facts.stored_on);
+        return after(facts.stored_on, facts.is_opened());
     }
-    match (facts.opened_on, facts.printed_best_before) {
-        (None, Some(printed)) => Ok(printed),
-        (None, None) => after(facts.stored_on),
-        (Some(opened), printed) => {
-            let by_shelf_life = after(opened)?;
-            Ok(printed.map_or(by_shelf_life, |printed| printed.min(by_shelf_life)))
-        }
+    let unopened_until = match facts.printed_best_before {
+        Some(printed) => printed,
+        None => after(facts.stored_on, false)?,
+    };
+    match facts.opened_on {
+        None => Ok(unopened_until),
+        Some(opened) => Ok(after(opened, true)?.min(unopened_until)),
     }
 }
