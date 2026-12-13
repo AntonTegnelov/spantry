@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use chrono::{Local, NaiveDate};
 use clap::{Parser, Subcommand, ValueEnum};
+use spantry_domain::conversion::Conversion;
 use spantry_domain::expiry::Location;
 use spantry_domain::inventory::{
     AddItem, Category, Clock, Consumed, Inventory, Item, ItemId, ItemView, ProductName, ShelfLife,
@@ -55,6 +56,22 @@ enum Command {
     /// Show or change how long each category keeps.
     #[command(subcommand)]
     ShelfLife(ShelfLifeCommand),
+    /// Show or set how a product's amounts convert between weight, volume and pieces.
+    #[command(subcommand)]
+    Conversion(ConversionCommand),
+}
+
+#[derive(Subcommand)]
+enum ConversionCommand {
+    /// Show every known conversion.
+    List,
+    /// Record that one amount of a product is as much as another, such as
+    /// `conversion set ägg "1 st" "60 g"`.
+    Set {
+        product: String,
+        from: Quantity,
+        to: Quantity,
+    },
 }
 
 #[derive(Subcommand)]
@@ -185,6 +202,14 @@ fn execute(
                 state_name(shelf_life.opened)
             )
         }
+        Command::Conversion(ConversionCommand::List) => {
+            render_conversions(&inventory.conversions()?)
+        }
+        Command::Conversion(ConversionCommand::Set { product, from, to }) => {
+            let product = ProductName::new(&product)?;
+            inventory.set_conversion(&product, Conversion::new(from, to)?)?;
+            format!("{from} {product} is {to}\n")
+        }
     })
 }
 
@@ -235,6 +260,23 @@ fn render_list(views: &[ItemView]) -> String {
         ["id", "product", "quantity", "where", "state", "expiry"],
         &rows,
     )
+}
+
+fn render_conversions(rows: &[(ProductName, Conversion)]) -> String {
+    if rows.is_empty() {
+        return "No conversions.\n".to_owned();
+    }
+    let rows: Vec<[String; 3]> = rows
+        .iter()
+        .map(|(product, conversion)| {
+            [
+                product.to_string(),
+                conversion.from().to_string(),
+                conversion.to().to_string(),
+            ]
+        })
+        .collect();
+    table(["product", "amount", "is"], &rows)
 }
 
 fn render_shelf_lives(rows: &[ShelfLife]) -> String {

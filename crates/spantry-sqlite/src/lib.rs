@@ -4,6 +4,7 @@ use std::path::Path;
 
 use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use spantry_domain::conversion::Conversion;
 use spantry_domain::expiry::{Location, StorageFacts};
 use spantry_domain::inventory::{
     Category, EmptyName, Item, ItemId, NewItem, ProductName, ShelfLife, Store, StoreError,
@@ -15,6 +16,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_inventory.sql"),
     include_str!("../migrations/002_seed_shelf_life.sql"),
     include_str!("../migrations/003_thousandths.sql"),
+    include_str!("../migrations/004_conversions.sql"),
 ];
 
 /// A [`Store`] backed by one SQLite database.
@@ -130,15 +132,11 @@ impl ItemRow {
     }
 
     fn into_item(self) -> Result<Item, StoreError> {
-        let dimension =
-            Dimension::from_base_unit(&self.unit).map_err(|_| corrupt("unit", &self.unit))?;
-        let thousandths = u64::try_from(self.thousandths)
-            .map_err(|_| corrupt("thousandths", &self.thousandths))?;
         Ok(Item {
             id: ItemId(self.id),
             product: name("product", &self.product, ProductName::new)?,
             category: name("category", &self.category, Category::new)?,
-            quantity: Quantity::from_thousandths(dimension, thousandths),
+            quantity: quantity(&self.unit, self.thousandths)?,
             facts: StorageFacts {
                 location: location(&self.location)?,
                 printed_best_before: date("printed_best_before", self.printed_best_before)?,
@@ -150,6 +148,30 @@ impl ItemRow {
             },
         })
     }
+}
+
+fn quantity(unit: &str, thousandths: i64) -> Result<Quantity, StoreError> {
+    let dimension = Dimension::from_base_unit(unit).map_err(|_| corrupt("unit", &unit))?;
+    let thousandths =
+        u64::try_from(thousandths).map_err(|_| corrupt("thousandths", &thousandths))?;
+    Ok(Quantity::from_thousandths(dimension, thousandths))
+}
+
+fn conversion(from: Quantity, to: Quantity) -> Result<Conversion, StoreError> {
+    Conversion::new(from, to).map_err(|_| corrupt("conversions", &format!("{from} = {to}")))
+}
+
+/// The raw columns of one `conversions` row.
+type ConversionRow = (String, String, i64, String, i64);
+
+fn read_conversion(row: &Row<'_>) -> rusqlite::Result<ConversionRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+    ))
 }
 
 fn thousandths(quantity: Quantity) -> Result<i64, StoreError> {
@@ -296,5 +318,69 @@ impl Store for SqliteStore {
             .execute("DELETE FROM items WHERE id = ?1", params![id.0])
             .map_err(boxed)?;
         Ok(())
+    }
+
+    fn conversions(&self, product: &ProductName) -> Result<Vec<Conversion>, StoreError> {
+        Ok(self
+            .all_conversions()?
+            .into_iter()
+            .filter(|(name, _)| name == product)
+            .map(|(_, conversion)| conversion)
+            .collect())
+    }
+
+    fn all_conversions(&self) -> Result<Vec<(ProductName, Conversion)>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT product, from_unit, from_thousandths, to_unit, to_thousandths \
+                 FROM conversions ORDER BY product, from_unit, to_unit",
+            )
+            .map_err(boxed)?;
+        let rows = statement.query_map([], read_conversion).map_err(boxed)?;
+        rows.map(|row| {
+            let (product, from_unit, from, to_unit, to) = row.map_err(boxed)?;
+            Ok((
+                name("product", &product, ProductName::new)?,
+                conversion(quantity(&from_unit, from)?, quantity(&to_unit, to)?)?,
+            ))
+        })
+        .collect()
+    }
+
+    fn set_conversion(
+        &self,
+        product: &ProductName,
+        conversion: Conversion,
+    ) -> Result<(), StoreError> {
+        let from = conversion.from();
+        let to = conversion.to();
+        let transaction = self.connection.unchecked_transaction().map_err(boxed)?;
+        transaction
+            .execute(
+                "DELETE FROM conversions WHERE product = ?1 \
+                 AND ((from_unit = ?2 AND to_unit = ?3) OR (from_unit = ?3 AND to_unit = ?2))",
+                params![
+                    product.as_str(),
+                    from.dimension().base_unit(),
+                    to.dimension().base_unit()
+                ],
+            )
+            .map_err(boxed)?;
+        transaction
+            .execute(
+                "INSERT INTO conversions \
+                 (product, from_unit, from_thousandths, to_unit, to_thousandths) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    product.as_str(),
+                    from.dimension().base_unit(),
+                    thousandths(from)?,
+                    to.dimension().base_unit(),
+                    thousandths(to)?
+                ],
+            )
+            .map_err(boxed)?;
+        transaction.commit().map_err(boxed)
     }
 }

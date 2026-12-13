@@ -119,3 +119,18 @@ fn a_changed_shelf_life_is_shown_in_the_table() {
         "{table}"
     );
 }
+
+#[test]
+fn a_conversion_lets_an_item_counted_in_pieces_be_eaten_by_weight() {
+    let database = Database::new("conversion");
+    stdout(&spantry(&database, &["add", "ägg", "12 st", "-c", "eggs"]));
+
+    let set = stdout(&spantry(
+        &database,
+        &["conversion", "set", "ägg", "1 st", "60 g"],
+    ));
+    let eaten = stdout(&spantry(&database, &["eat", "1", "120 g"]));
+
+    assert_eq!(set, "1 st ägg is 60 g\n");
+    assert!(eaten.starts_with("Left: #1 ägg (10 st)"), "{eaten}");
+}

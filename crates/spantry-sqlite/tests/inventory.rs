@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use chrono::{Days, NaiveDate};
+use spantry_domain::conversion::{Conversion, ConversionError};
 use spantry_domain::expiry::Location;
 use spantry_domain::inventory::{
     AddItem, Category, Clock, Consumed, Inventory, InventoryError, ItemId, ItemView, ProductName,
@@ -199,9 +200,10 @@ fn consuming_more_than_is_left_or_in_another_unit_changes_nothing() {
     ));
     assert!(matches!(
         wrong_unit,
-        Err(InventoryError::Quantity(
-            QuantityError::DimensionMismatch { .. }
-        ))
+        Err(InventoryError::Conversion {
+            source: ConversionError::Missing { .. },
+            ..
+        })
     ));
     assert_eq!(inventory.list().unwrap(), vec![added]);
 }
@@ -350,4 +352,50 @@ fn an_id_is_never_handed_out_twice() {
     let second = inventory.add(milk()).unwrap().item.id;
 
     assert_ne!(first, second);
+}
+
+#[test]
+fn eating_in_another_unit_uses_the_product_conversion() {
+    let (inventory, _) = inventory();
+    let id = inventory
+        .add(request("ägg", Some("eggs"), "12 st", Location::Fridge))
+        .unwrap()
+        .item
+        .id;
+    let egg = Conversion::new(quantity("1 st"), quantity("60 g")).unwrap();
+    inventory
+        .set_conversion(&ProductName::new("ägg").unwrap(), egg)
+        .unwrap();
+
+    let left = remaining(inventory.consume(id, Some(quantity("120 g"))).unwrap());
+
+    assert_eq!(left.item.quantity, quantity("10 st"));
+}
+
+#[test]
+fn a_new_conversion_between_the_same_dimensions_replaces_the_old_one() {
+    let (inventory, _) = inventory();
+    let eggs = ProductName::new("ägg").unwrap();
+
+    inventory
+        .set_conversion(
+            &eggs,
+            Conversion::new(quantity("1 st"), quantity("50 g")).unwrap(),
+        )
+        .unwrap();
+    inventory
+        .set_conversion(
+            &eggs,
+            Conversion::new(quantity("120 g"), quantity("2 st")).unwrap(),
+        )
+        .unwrap();
+
+    let listed = inventory.conversions().unwrap();
+    assert_eq!(
+        listed,
+        vec![(
+            eggs,
+            Conversion::new(quantity("120 g"), quantity("2 st")).unwrap()
+        )]
+    );
 }
