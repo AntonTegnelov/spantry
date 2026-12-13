@@ -16,6 +16,9 @@ spantry add köttfärs 500g --category meat --in frys
 spantry list
 spantry eat 1 "2 dl"
 spantry shelf-life list
+spantry conversion set ägg "1 st" "60 g"
+spantry recipe add chili -p 6 -t batch -i "500 g köttfärs" -i "2 st gul lök" -i "½ tsk salt"
+spantry rotation add chili
 ```
 
 `spantry --help` lists every command. The database lives in the XDG data directory unless `--db` or `SPANTRY_DB` points elsewhere.
