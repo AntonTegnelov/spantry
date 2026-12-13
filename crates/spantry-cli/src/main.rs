@@ -43,6 +43,8 @@ enum Command {
     /// Plan which batch dishes to cook for the coming days.
     #[command(subcommand)]
     Plan(kitchen::PlanCommand),
+    /// What to buy so the current plan can be cooked.
+    Shop,
 }
 
 struct SystemClock;
@@ -97,6 +99,7 @@ fn run(cli: Cli) -> Result<String, Failure> {
             command,
         ),
         Command::Cook(args) => kitchen::execute_cook(&Kitchen::new(&store, SystemClock), &args),
+        Command::Shop => kitchen::execute_shop(&Kitchen::new(&store, SystemClock)),
         Command::Plan(command) => kitchen::execute_plan(
             &Kitchen::new(&store, SystemClock),
             SystemClock.today(),

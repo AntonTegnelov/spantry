@@ -1,12 +1,15 @@
 //! Cooking and meal planning: turning recipes and stock into portions, and
 //! deciding which batch dishes to cook for the coming days.
 
+use std::collections::HashMap;
+
 use chrono::{Days, NaiveDate};
 
-use crate::conversion::{ConversionError, convert};
+use crate::conversion::{Conversion, ConversionError, convert};
 use crate::expiry::Location;
 use crate::inventory::{
-    AddItem, Category, Clock, Inventory, InventoryError, ItemView, ProductName, Store, StoreError,
+    AddItem, Category, Clock, Inventory, InventoryError, ItemId, ItemView, ProductName, Store,
+    StoreError,
 };
 use crate::quantity::{Dimension, Quantity, QuantityError};
 use crate::recipe::{Recipe, RecipeError, RecipeName, RecipeStore};
@@ -134,6 +137,25 @@ pub struct Cooked {
     pub stored: Vec<ItemView>,
 }
 
+/// Something to buy for the current plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShoppingEntry {
+    pub product: ProductName,
+    pub quantity: Quantity,
+    /// The product's category, if it has ever been stored.
+    pub category: Option<Category>,
+    /// Some of the product is in stock, but in a unit that cannot be
+    /// converted to the recipe's, so it was not counted.
+    pub held_in_another_unit: bool,
+}
+
+/// What to buy for the dishes of the current plan that are not cooked yet,
+/// grouped by category with products of unknown category last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShoppingList {
+    pub entries: Vec<ShoppingEntry>,
+}
+
 /// Why a cooking or planning request was refused.
 #[derive(Debug, thiserror::Error)]
 pub enum KitchenError {
@@ -145,6 +167,8 @@ pub enum KitchenError {
     NotACookedProduct(ProductName),
     #[error("plan at least one day")]
     NoDays,
+    #[error("there is no plan to shop for; make one with `spantry plan new`")]
+    NoPlan,
     #[error("there are no dishes in the rotation to cook; add one with `spantry rotation add`")]
     EmptyRotation,
     #[error("{0} is too large to work with")]
@@ -153,6 +177,8 @@ pub enum KitchenError {
     Recipe(#[from] RecipeError),
     #[error(transparent)]
     Inventory(#[from] InventoryError),
+    #[error(transparent)]
+    Conversion(#[from] ConversionError),
     #[error(transparent)]
     Quantity(#[from] QuantityError),
     #[error(transparent)]
@@ -418,6 +444,75 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
         Ok(self.store.plan()?)
     }
 
+    /// What to buy so that every dish of the current plan that is not
+    /// cooked yet can be cooked on its day.
+    ///
+    /// Each dish, in cooking order, claims stock of its ingredients that is
+    /// still good on its cooking day, soonest expiry first, converted to the
+    /// recipe's unit. What is not covered goes on the list, summed per
+    /// product and unit.
+    ///
+    /// # Errors
+    /// [`KitchenError::NoPlan`], a planned recipe that no longer exists, or
+    /// a store failure.
+    pub fn shopping_list(&self) -> Result<ShoppingList, KitchenError> {
+        let mut plan = self.store.plan()?.ok_or(KitchenError::NoPlan)?;
+        plan.cooking.retain(|planned| !planned.is_done());
+        plan.cooking.sort_by_key(|planned| planned.cook_on);
+        let stock = self.inventory().list()?;
+        let mut unclaimed: HashMap<ItemId, Quantity> = stock
+            .iter()
+            .map(|view| (view.item.id, view.item.quantity))
+            .collect();
+        let mut entries: Vec<ShoppingEntry> = Vec::new();
+
+        for planned in &plan.cooking {
+            let recipe = self
+                .store
+                .recipe(&planned.recipe)?
+                .ok_or_else(|| RecipeError::NotFound(planned.recipe.clone()))?;
+            for ingredient in recipe.ingredients() {
+                let needed = ingredient.quantity.scaled(
+                    u64::from(planned.batches - planned.batches_cooked),
+                    1,
+                    ingredient.quantity.dimension(),
+                )?;
+                let usable = stock.iter().filter(|view| {
+                    view.item.product == ingredient.product && view.expires_on >= planned.cook_on
+                });
+                let conversions = self.store.conversions(&ingredient.product)?;
+                let (short, held_in_another_unit) =
+                    claim(needed, usable, &conversions, &mut unclaimed)?;
+                if short.is_zero() {
+                    continue;
+                }
+                match entries.iter_mut().find(|entry| {
+                    entry.product == ingredient.product
+                        && entry.quantity.dimension() == short.dimension()
+                }) {
+                    Some(entry) => {
+                        entry.quantity = entry.quantity.checked_add(short)?;
+                        entry.held_in_another_unit |= held_in_another_unit;
+                    }
+                    None => entries.push(ShoppingEntry {
+                        product: ingredient.product.clone(),
+                        quantity: short,
+                        category: self.store.product_category(&ingredient.product)?,
+                        held_in_another_unit,
+                    }),
+                }
+            }
+        }
+        entries.sort_by(|a, b| {
+            (a.category.is_none(), &a.category, &a.product).cmp(&(
+                b.category.is_none(),
+                &b.category,
+                &b.product,
+            ))
+        });
+        Ok(ShoppingList { entries })
+    }
+
     fn cooked_fridge_days(&self) -> Result<u32, KitchenError> {
         let cooked = cooked_category();
         self.store
@@ -438,6 +533,55 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
 
 fn cooked_category() -> Category {
     Category(COOKED.to_owned())
+}
+
+/// Claims up to `needed` from the `usable` items' unclaimed amounts and
+/// returns what is still short, and whether some stock was skipped because
+/// it is held in a unit that cannot be converted to `needed`'s.
+fn claim<'a>(
+    needed: Quantity,
+    usable: impl Iterator<Item = &'a ItemView>,
+    conversions: &[Conversion],
+    unclaimed: &mut HashMap<ItemId, Quantity>,
+) -> Result<(Quantity, bool), KitchenError> {
+    let mut short = needed;
+    let mut held_in_another_unit = false;
+    for view in usable {
+        if short.is_zero() {
+            break;
+        }
+        let left = unclaimed[&view.item.id];
+        if left.is_zero() {
+            continue;
+        }
+        let available = match convert(left, needed.dimension(), conversions) {
+            Ok(available) => available,
+            Err(ConversionError::Missing { .. }) => {
+                held_in_another_unit = true;
+                continue;
+            }
+            Err(other) => return Err(other.into()),
+        };
+        if available.thousandths() <= short.thousandths() {
+            short = short.checked_sub(available)?;
+            unclaimed.insert(
+                view.item.id,
+                Quantity::from_thousandths(left.dimension(), 0),
+            );
+        } else {
+            let taken = convert(short, left.dimension(), conversions)?;
+            // Rounding through a conversion can make `taken` a thousandth
+            // larger than what is left; the item is used up either way.
+            let rest = if taken.thousandths() >= left.thousandths() {
+                Quantity::from_thousandths(left.dimension(), 0)
+            } else {
+                left.checked_sub(taken)?
+            };
+            unclaimed.insert(view.item.id, rest);
+            short = Quantity::from_thousandths(short.dimension(), 0);
+        }
+    }
+    Ok((short, held_in_another_unit))
 }
 
 /// How many portions the demand eats on its days up to and including

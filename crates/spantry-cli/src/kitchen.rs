@@ -4,9 +4,9 @@ use std::fmt::Write;
 
 use chrono::NaiveDate;
 use clap::{Args, Subcommand};
-use spantry_domain::inventory::{Clock, Store};
+use spantry_domain::inventory::{Category, Clock, Store};
 use spantry_domain::kitchen::{
-    CookRequest, Cooked, Demand, Kitchen, MissingReason, Plan, PlanStore,
+    CookRequest, Cooked, Demand, Kitchen, MissingReason, Plan, PlanStore, ShoppingList,
 };
 use spantry_domain::recipe::{RecipeName, RecipeStore};
 
@@ -75,6 +75,36 @@ pub fn execute_plan<S: Store + RecipeStore + PlanStore, C: Clock>(
             None => "No plan yet; make one with `spantry plan new --portions N`.\n".to_owned(),
         },
     })
+}
+
+pub fn execute_shop<S: Store + RecipeStore + PlanStore, C: Clock>(
+    kitchen: &Kitchen<S, C>,
+) -> Result<String, Failure> {
+    Ok(render_shopping_list(&kitchen.shopping_list()?))
+}
+
+fn render_shopping_list(list: &ShoppingList) -> String {
+    if list.entries.is_empty() {
+        return "Nothing to buy for the plan.\n".to_owned();
+    }
+    let mut output = String::new();
+    let mut group: Option<Option<&Category>> = None;
+    for entry in &list.entries {
+        let category = entry.category.as_ref();
+        if group != Some(category) {
+            let heading = category.map_or("other", Category::as_str);
+            writeln!(output, "{heading}").expect("writing to a String cannot fail");
+            group = Some(category);
+        }
+        let note = if entry.held_in_another_unit {
+            " (some in stock in another unit; add a conversion to count it)"
+        } else {
+            ""
+        };
+        writeln!(output, "  {} {}{note}", entry.quantity, entry.product)
+            .expect("writing to a String cannot fail");
+    }
+    output
 }
 
 pub fn render_rotation(rotation: &[(RecipeName, Option<NaiveDate>)]) -> String {
