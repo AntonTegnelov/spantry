@@ -15,7 +15,7 @@ pub trait Clock {
 
 /// A product name, trimmed and lower-cased so "Mjölk" and "mjölk " match.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ProductName(String);
+pub struct ProductName(pub(crate) String);
 
 /// A category name, trimmed and lower-cased. Categories are the rows of the shelf-life table.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -26,7 +26,7 @@ pub struct Category(String);
 #[error("a name cannot be empty")]
 pub struct EmptyName;
 
-fn normalise(text: &str) -> Result<String, EmptyName> {
+pub(crate) fn normalise(text: &str) -> Result<String, EmptyName> {
     let name = text.trim().to_lowercase();
     if name.is_empty() {
         Err(EmptyName)
@@ -197,6 +197,49 @@ pub trait Store {
         product: &ProductName,
         conversion: Conversion,
     ) -> Result<(), StoreError>;
+}
+
+impl<T: Store + ?Sized> Store for &T {
+    fn product_category(&self, product: &ProductName) -> Result<Option<Category>, StoreError> {
+        (**self).product_category(product)
+    }
+    fn save_product(&self, product: &ProductName, category: &Category) -> Result<(), StoreError> {
+        (**self).save_product(product, category)
+    }
+    fn shelf_lives(&self) -> Result<Vec<ShelfLife>, StoreError> {
+        (**self).shelf_lives()
+    }
+    fn set_shelf_life(&self, shelf_life: &ShelfLife) -> Result<(), StoreError> {
+        (**self).set_shelf_life(shelf_life)
+    }
+    fn insert_item(&self, item: &NewItem) -> Result<ItemId, StoreError> {
+        (**self).insert_item(item)
+    }
+    fn item(&self, id: ItemId) -> Result<Option<Item>, StoreError> {
+        (**self).item(id)
+    }
+    fn items(&self) -> Result<Vec<Item>, StoreError> {
+        (**self).items()
+    }
+    fn update_item(&self, item: &Item) -> Result<(), StoreError> {
+        (**self).update_item(item)
+    }
+    fn remove_item(&self, id: ItemId) -> Result<(), StoreError> {
+        (**self).remove_item(id)
+    }
+    fn conversions(&self, product: &ProductName) -> Result<Vec<Conversion>, StoreError> {
+        (**self).conversions(product)
+    }
+    fn all_conversions(&self) -> Result<Vec<(ProductName, Conversion)>, StoreError> {
+        (**self).all_conversions()
+    }
+    fn set_conversion(
+        &self,
+        product: &ProductName,
+        conversion: Conversion,
+    ) -> Result<(), StoreError> {
+        (**self).set_conversion(product, conversion)
+    }
 }
 
 /// Why an inventory operation was refused.

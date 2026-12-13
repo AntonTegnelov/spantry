@@ -1,5 +1,7 @@
 //! SQLite implementation of the Spantry store.
 
+mod recipes;
+
 use std::path::Path;
 
 use chrono::NaiveDate;
@@ -17,6 +19,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/002_seed_shelf_life.sql"),
     include_str!("../migrations/003_thousandths.sql"),
     include_str!("../migrations/004_conversions.sql"),
+    include_str!("../migrations/005_recipes.sql"),
 ];
 
 /// A [`Store`] backed by one SQLite database.

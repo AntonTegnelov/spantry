@@ -4,3 +4,4 @@ pub mod conversion;
 pub mod expiry;
 pub mod inventory;
 pub mod quantity;
+pub mod recipe;
