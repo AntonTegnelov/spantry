@@ -14,13 +14,19 @@ pub trait Clock {
     fn today(&self) -> NaiveDate;
 }
 
+impl<C: Clock + ?Sized> Clock for &C {
+    fn today(&self) -> NaiveDate {
+        (**self).today()
+    }
+}
+
 /// A product name, trimmed and lower-cased so "Mjölk" and "mjölk " match.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ProductName(pub(crate) String);
 
 /// A category name, trimmed and lower-cased. Categories are the rows of the shelf-life table.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Category(String);
+pub struct Category(pub(crate) String);
 
 /// A name that is empty after trimming.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

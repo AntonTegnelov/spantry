@@ -1,5 +1,6 @@
 //! SQLite implementation of the Spantry store.
 
+mod kitchen;
 mod recipes;
 
 use std::path::Path;
@@ -20,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/003_thousandths.sql"),
     include_str!("../migrations/004_conversions.sql"),
     include_str!("../migrations/005_recipes.sql"),
+    include_str!("../migrations/006_kitchen.sql"),
 ];
 
 /// A [`Store`] backed by one SQLite database.
