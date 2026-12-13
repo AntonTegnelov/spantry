@@ -1,4 +1,4 @@
-use spantry_domain::quantity::{Quantity, QuantityError};
+use spantry_domain::quantity::{Dimension, Quantity, QuantityError};
 
 fn q(text: &str) -> Quantity {
     text.parse().unwrap()
@@ -42,7 +42,17 @@ fn displays_in_the_largest_unit_that_reads_naturally() {
 
 #[test]
 fn rejects_text_that_is_not_an_amount_and_a_known_unit() {
-    for text in ["", "abc", "2", "2 cups", "-1 l", "1,2,3 l", "0,0001 l"] {
+    for text in [
+        "",
+        "abc",
+        "2",
+        "2 cups",
+        "-1 l",
+        "1,2,3 l",
+        "0,0000001 l",
+        "1/0 dl",
+        "500 g köttfärs",
+    ] {
         assert!(text.parse::<Quantity>().is_err(), "{text:?} parsed");
     }
 }
@@ -86,4 +96,46 @@ fn a_zero_amount_is_not_a_quantity_of_food() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn spoon_measures_and_fractions_are_held_exactly() {
+    let cases = [
+        ("½ tsk", "2,5 ml"),
+        ("1/2 tsk", "2,5 ml"),
+        ("0,2 tsk", "1 ml"),
+        ("¼ tsk", "1,25 ml"),
+        ("1½ dl", "1,5 dl"),
+        ("½ st", "0,5 st"),
+        ("0,5 msk", "7,5 ml"),
+    ];
+
+    for (text, shown) in cases {
+        assert_eq!(q(text).to_string(), shown, "{text}");
+    }
+}
+
+#[test]
+fn a_fraction_that_cannot_be_written_exactly_rounds_to_a_thousandth() {
+    assert_eq!(
+        q("⅓ dl"),
+        Quantity::from_thousandths(Dimension::Volume, 33_333)
+    );
+}
+
+#[test]
+fn a_quantity_at_the_start_of_text_is_split_from_the_rest() {
+    let (quantity, rest) = Quantity::parse_prefix("2 st gul lök").unwrap();
+
+    assert_eq!(quantity, q("2 st"));
+    assert_eq!(rest, "gul lök");
+}
+
+#[test]
+fn scaling_keeps_thousandths_and_rounds_to_the_nearest() {
+    assert_eq!(q("1 st").scaled(60, 1, Dimension::Mass), Ok(q("60 g")));
+    assert_eq!(
+        q("100 g").scaled(1, 3, Dimension::Mass),
+        Ok(Quantity::from_thousandths(Dimension::Mass, 33_333))
+    );
 }

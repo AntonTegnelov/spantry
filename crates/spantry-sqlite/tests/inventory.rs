@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use chrono::{Days, NaiveDate};
+use spantry_domain::conversion::{Conversion, ConversionError};
 use spantry_domain::expiry::Location;
 use spantry_domain::inventory::{
     AddItem, Category, Clock, Consumed, Inventory, InventoryError, ItemId, ItemView, ProductName,
@@ -199,9 +200,10 @@ fn consuming_more_than_is_left_or_in_another_unit_changes_nothing() {
     ));
     assert!(matches!(
         wrong_unit,
-        Err(InventoryError::Quantity(
-            QuantityError::DimensionMismatch { .. }
-        ))
+        Err(InventoryError::Conversion {
+            source: ConversionError::Missing { .. },
+            ..
+        })
     ));
     assert_eq!(inventory.list().unwrap(), vec![added]);
 }
@@ -317,7 +319,10 @@ fn eating_nothing_is_refused_and_leaves_the_item_unopened() {
     let (inventory, _) = inventory();
     let added = inventory.add(milk()).unwrap();
 
-    let result = inventory.consume(added.item.id, Some(Quantity::new(Dimension::Volume, 0)));
+    let result = inventory.consume(
+        added.item.id,
+        Some(Quantity::from_thousandths(Dimension::Volume, 0)),
+    );
 
     assert!(matches!(result, Err(InventoryError::NothingTaken(_))));
     assert_eq!(inventory.list().unwrap(), vec![added]);
@@ -347,4 +352,91 @@ fn an_id_is_never_handed_out_twice() {
     let second = inventory.add(milk()).unwrap().item.id;
 
     assert_ne!(first, second);
+}
+
+#[test]
+fn eating_in_another_unit_uses_the_product_conversion() {
+    let (inventory, _) = inventory();
+    let id = inventory
+        .add(request("ägg", Some("eggs"), "12 st", Location::Fridge))
+        .unwrap()
+        .item
+        .id;
+    let egg = Conversion::new(quantity("1 st"), quantity("60 g")).unwrap();
+    inventory
+        .set_conversion(&ProductName::new("ägg").unwrap(), egg)
+        .unwrap();
+
+    let left = remaining(inventory.consume(id, Some(quantity("120 g"))).unwrap());
+
+    assert_eq!(left.item.quantity, quantity("10 st"));
+}
+
+#[test]
+fn a_new_conversion_between_the_same_dimensions_replaces_the_old_one() {
+    let (inventory, _) = inventory();
+    let eggs = ProductName::new("ägg").unwrap();
+
+    inventory
+        .set_conversion(
+            &eggs,
+            Conversion::new(quantity("1 st"), quantity("50 g")).unwrap(),
+        )
+        .unwrap();
+    inventory
+        .set_conversion(
+            &eggs,
+            Conversion::new(quantity("120 g"), quantity("2 st")).unwrap(),
+        )
+        .unwrap();
+
+    let listed = inventory.conversions().unwrap();
+    assert_eq!(
+        listed,
+        vec![(
+            eggs,
+            Conversion::new(quantity("120 g"), quantity("2 st")).unwrap()
+        )]
+    );
+}
+
+#[test]
+fn an_amount_that_converts_to_nothing_is_refused() {
+    let (inventory, _) = inventory();
+    let added = inventory
+        .add(request("ägg", Some("eggs"), "12 st", Location::Fridge))
+        .unwrap();
+    let egg = Conversion::new(quantity("1 st"), quantity("60 g")).unwrap();
+    inventory
+        .set_conversion(&ProductName::new("ägg").unwrap(), egg)
+        .unwrap();
+
+    let result = inventory.consume(
+        added.item.id,
+        Some(Quantity::from_thousandths(Dimension::Mass, 1)),
+    );
+
+    assert!(matches!(result, Err(InventoryError::NothingTaken(_))));
+    assert_eq!(inventory.list().unwrap(), vec![added]);
+}
+
+#[test]
+fn eating_all_of_an_item_in_a_converted_unit_finishes_it_despite_rounding() {
+    let (inventory, _) = inventory();
+    let id = inventory
+        .add(request("ost", Some("dairy"), "100 g", Location::Fridge))
+        .unwrap()
+        .item
+        .id;
+    let slices = Conversion::new(quantity("3 st"), quantity("100 g")).unwrap();
+    inventory
+        .set_conversion(&ProductName::new("ost").unwrap(), slices)
+        .unwrap();
+
+    inventory.consume(id, Some(quantity("1 st"))).unwrap();
+    inventory.consume(id, Some(quantity("1 st"))).unwrap();
+    let last = inventory.consume(id, Some(quantity("1 st"))).unwrap();
+
+    assert!(matches!(last, Consumed::Finished(_)));
+    assert_eq!(inventory.list().unwrap(), vec![]);
 }

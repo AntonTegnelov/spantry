@@ -1,9 +1,11 @@
 //! The food in the home: what there is, how much, where, and when it expires.
 
+use std::cmp::Ordering;
 use std::fmt;
 
 use chrono::NaiveDate;
 
+use crate::conversion::{Conversion, ConversionError, convert};
 use crate::expiry::{ExpiryError, Location, ShelfLifeDays, StorageFacts, expires_on};
 use crate::quantity::{Quantity, QuantityError};
 
@@ -14,7 +16,7 @@ pub trait Clock {
 
 /// A product name, trimmed and lower-cased so "Mjölk" and "mjölk " match.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ProductName(String);
+pub struct ProductName(pub(crate) String);
 
 /// A category name, trimmed and lower-cased. Categories are the rows of the shelf-life table.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -25,7 +27,7 @@ pub struct Category(String);
 #[error("a name cannot be empty")]
 pub struct EmptyName;
 
-fn normalise(text: &str) -> Result<String, EmptyName> {
+pub(crate) fn normalise(text: &str) -> Result<String, EmptyName> {
     let name = text.trim().to_lowercase();
     if name.is_empty() {
         Err(EmptyName)
@@ -173,6 +175,72 @@ pub trait Store {
     /// # Errors
     /// [`StoreError`] when the store cannot be written.
     fn remove_item(&self, id: ItemId) -> Result<(), StoreError>;
+
+    /// The conversions known for one product.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the store cannot be read.
+    fn conversions(&self, product: &ProductName) -> Result<Vec<Conversion>, StoreError>;
+
+    /// Every known conversion, ordered by product.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the store cannot be read.
+    fn all_conversions(&self) -> Result<Vec<(ProductName, Conversion)>, StoreError>;
+
+    /// Stores a conversion for a product, replacing any it already has
+    /// between the same two dimensions, in either direction.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the store cannot be written.
+    fn set_conversion(
+        &self,
+        product: &ProductName,
+        conversion: Conversion,
+    ) -> Result<(), StoreError>;
+}
+
+impl<T: Store + ?Sized> Store for &T {
+    fn product_category(&self, product: &ProductName) -> Result<Option<Category>, StoreError> {
+        (**self).product_category(product)
+    }
+    fn save_product(&self, product: &ProductName, category: &Category) -> Result<(), StoreError> {
+        (**self).save_product(product, category)
+    }
+    fn shelf_lives(&self) -> Result<Vec<ShelfLife>, StoreError> {
+        (**self).shelf_lives()
+    }
+    fn set_shelf_life(&self, shelf_life: &ShelfLife) -> Result<(), StoreError> {
+        (**self).set_shelf_life(shelf_life)
+    }
+    fn insert_item(&self, item: &NewItem) -> Result<ItemId, StoreError> {
+        (**self).insert_item(item)
+    }
+    fn item(&self, id: ItemId) -> Result<Option<Item>, StoreError> {
+        (**self).item(id)
+    }
+    fn items(&self) -> Result<Vec<Item>, StoreError> {
+        (**self).items()
+    }
+    fn update_item(&self, item: &Item) -> Result<(), StoreError> {
+        (**self).update_item(item)
+    }
+    fn remove_item(&self, id: ItemId) -> Result<(), StoreError> {
+        (**self).remove_item(id)
+    }
+    fn conversions(&self, product: &ProductName) -> Result<Vec<Conversion>, StoreError> {
+        (**self).conversions(product)
+    }
+    fn all_conversions(&self) -> Result<Vec<(ProductName, Conversion)>, StoreError> {
+        (**self).all_conversions()
+    }
+    fn set_conversion(
+        &self,
+        product: &ProductName,
+        conversion: Conversion,
+    ) -> Result<(), StoreError> {
+        (**self).set_conversion(product, conversion)
+    }
 }
 
 /// Why an inventory operation was refused.
@@ -212,6 +280,11 @@ pub enum InventoryError {
     AlreadyOpened(ItemId),
     #[error("item {0} is already in the {1}")]
     AlreadyThere(ItemId, Location),
+    #[error("{product}: {source}")]
+    Conversion {
+        product: ProductName,
+        source: ConversionError,
+    },
     #[error(transparent)]
     Quantity(#[from] QuantityError),
     #[error(transparent)]
@@ -351,12 +424,14 @@ impl<S: Store, C: Clock> Inventory<S, C> {
     }
 
     /// Takes `quantity` of an item, or all of it when `quantity` is `None`.
-    /// Taking part of an unopened item opens it.
+    /// A quantity in another dimension is converted with the product's
+    /// conversions. Taking part of an unopened item opens it.
     ///
     /// # Errors
-    /// [`InventoryError::Quantity`] when `quantity` is in another dimension or
-    /// more than is left, [`InventoryError::ItemNotFound`], or a missing shelf
-    /// life for the opened state.
+    /// [`InventoryError::Conversion`] when no conversion links the
+    /// dimensions, [`InventoryError::Quantity`] when `quantity` is more than
+    /// is left, [`InventoryError::ItemNotFound`], or a missing shelf life for
+    /// the opened state.
     pub fn consume(
         &self,
         id: ItemId,
@@ -365,8 +440,8 @@ impl<S: Store, C: Clock> Inventory<S, C> {
         let mut item = self.find(id)?;
         let remaining = match quantity {
             Some(taken) if taken.is_zero() => return Err(InventoryError::NothingTaken(id)),
-            Some(taken) => item.quantity.checked_sub(taken)?,
-            None => Quantity::new(item.quantity.dimension(), 0),
+            Some(taken) => self.remaining_after(&item, taken)?,
+            None => Quantity::from_thousandths(item.quantity.dimension(), 0),
         };
         if remaining.is_zero() {
             self.store.remove_item(id)?;
@@ -377,6 +452,63 @@ impl<S: Store, C: Clock> Inventory<S, C> {
             item.facts.opened_on = Some(self.clock.today());
         }
         self.save(item).map(Consumed::Remaining)
+    }
+
+    /// What is left of `item` after taking `taken`, comparing in the unit
+    /// `taken` is given in, so that rounding through a conversion can neither
+    /// leave a residue nor refuse the last of an item.
+    fn remaining_after(&self, item: &Item, taken: Quantity) -> Result<Quantity, InventoryError> {
+        let conversions = self.store.conversions(&item.product)?;
+        let convert_to = |quantity: Quantity, dimension| {
+            convert(quantity, dimension, &conversions).map_err(|source| {
+                InventoryError::Conversion {
+                    product: item.product.clone(),
+                    source,
+                }
+            })
+        };
+        let held = convert_to(item.quantity, taken.dimension())?;
+        let none_left = Quantity::from_thousandths(item.quantity.dimension(), 0);
+        match taken.thousandths().cmp(&held.thousandths()) {
+            Ordering::Greater => Err(QuantityError::NotEnough {
+                available: held,
+                wanted: taken,
+            }
+            .into()),
+            Ordering::Equal => Ok(none_left),
+            Ordering::Less => {
+                let in_item_unit = convert_to(taken, item.quantity.dimension())?;
+                if in_item_unit.is_zero() {
+                    return Err(InventoryError::NothingTaken(item.id));
+                }
+                let left = item.quantity.checked_sub(in_item_unit)?;
+                if convert_to(left, taken.dimension())?.is_zero() {
+                    Ok(none_left)
+                } else {
+                    Ok(left)
+                }
+            }
+        }
+    }
+
+    /// Every known conversion between mass, volume and count, by product.
+    ///
+    /// # Errors
+    /// A store failure.
+    pub fn conversions(&self) -> Result<Vec<(ProductName, Conversion)>, InventoryError> {
+        Ok(self.store.all_conversions()?)
+    }
+
+    /// Records how a product's amounts convert between two dimensions.
+    ///
+    /// # Errors
+    /// A store failure.
+    pub fn set_conversion(
+        &self,
+        product: &ProductName,
+        conversion: Conversion,
+    ) -> Result<(), InventoryError> {
+        Ok(self.store.set_conversion(product, conversion)?)
     }
 
     /// Throws an item away.

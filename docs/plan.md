@@ -31,7 +31,7 @@ The shelf-life table is data (category by location by opened state), seeded with
 
 ### Quantities and units
 
-The hardest part of the domain. A receipt says "Mjölk 1,5 l", a recipe says "2 dl mjölk" and "3 ägg", a pack of minced meat says "500 g". The domain needs a quantity type with a dimension (mass, volume, count) and per-product conversions where dimensions meet (one egg is about 60 g, one can is 400 g). Getting this right early decides whether the shopping list can be trusted. The quantity type exists (whole grams, millilitres or pieces, with Swedish kitchen units such as dl, msk and krm) and is strict: subtracting across dimensions is an error, never a guess. The per-product conversions come with recipes in step 2, which is the first place dimensions meet.
+The hardest part of the domain. A receipt says "Mjölk 1,5 l", a recipe says "2 dl mjölk" and "3 ägg", a pack of minced meat says "500 g". The domain needs a quantity type with a dimension (mass, volume, count) and per-product conversions where dimensions meet (one egg is about 60 g, one can is 400 g). Getting this right early decides whether the shopping list can be trusted. Quantities count thousandths of a gram, millilitre or piece, so half a teaspoon or half an onion is exact, and they parse Swedish kitchen units (dl, msk, tsk, krm) and fractions (½, 1/2). A per-product conversion (`spantry conversion set ägg "1 st" "60 g"`) links two dimensions in both directions. Without one, combining dimensions is an error, never a guess.
 
 ### Storage and hosting
 
@@ -71,13 +71,9 @@ Further adapter crates (vision model, ICA, Athenus, MCP) are added when their st
 
 Each step is a usable vertical slice, verified and merged before the next starts.
 
-### 2. Recipes and the batch rotation
-
-Recipes with ingredient quantities and yield in portions, and the per-product conversions between mass, volume and count that recipes need (one egg is about 60 g). Recipe tags for the three kinds of cooking: batch dish, solo meal, dinner party course. The rotation: the set of batch dishes in use and how recently each was cooked.
-
 ### 3. Meal plan and cooking sessions
 
-Demand entered by hand for now (for example "5 lunches and 3 dinners next week"). Spantry proposes which batch dishes to cook and when, preferring ingredients that expire soon and keeping the rotation varied. Recording a cooking session deducts ingredients and adds dish portions. Eating a portion deducts it.
+Demand entered by hand for now (for example "5 lunches and 3 dinners next week"). Spantry proposes which batch dishes to cook and when, preferring ingredients that expire soon and keeping the rotation varied. Recording a cooking session deducts ingredients and adds dish portions, and it is what the rotation's "last cooked" is derived from. Eating a portion deducts it.
 
 ### 4. Shopping list
 

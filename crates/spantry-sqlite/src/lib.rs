@@ -1,9 +1,12 @@
 //! SQLite implementation of the Spantry store.
 
+mod recipes;
+
 use std::path::Path;
 
 use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use spantry_domain::conversion::Conversion;
 use spantry_domain::expiry::{Location, StorageFacts};
 use spantry_domain::inventory::{
     Category, EmptyName, Item, ItemId, NewItem, ProductName, ShelfLife, Store, StoreError,
@@ -14,6 +17,9 @@ use spantry_domain::quantity::{Dimension, Quantity};
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_inventory.sql"),
     include_str!("../migrations/002_seed_shelf_life.sql"),
+    include_str!("../migrations/003_thousandths.sql"),
+    include_str!("../migrations/004_conversions.sql"),
+    include_str!("../migrations/005_recipes.sql"),
 ];
 
 /// A [`Store`] backed by one SQLite database.
@@ -101,7 +107,7 @@ struct ItemRow {
     id: i64,
     product: String,
     category: String,
-    amount: i64,
+    thousandths: i64,
     unit: String,
     location: String,
     printed_best_before: Option<String>,
@@ -109,7 +115,7 @@ struct ItemRow {
     stored_on: String,
 }
 
-const ITEM_COLUMNS: &str = "items.id, items.product, products.category, items.amount, items.unit, \
+const ITEM_COLUMNS: &str = "items.id, items.product, products.category, items.thousandths, items.unit, \
      items.location, items.printed_best_before, items.opened_on, items.stored_on \
      FROM items JOIN products ON products.name = items.product";
 
@@ -119,7 +125,7 @@ impl ItemRow {
             id: row.get(0)?,
             product: row.get(1)?,
             category: row.get(2)?,
-            amount: row.get(3)?,
+            thousandths: row.get(3)?,
             unit: row.get(4)?,
             location: row.get(5)?,
             printed_best_before: row.get(6)?,
@@ -129,14 +135,11 @@ impl ItemRow {
     }
 
     fn into_item(self) -> Result<Item, StoreError> {
-        let dimension =
-            Dimension::from_base_unit(&self.unit).map_err(|_| corrupt("unit", &self.unit))?;
-        let amount = u64::try_from(self.amount).map_err(|_| corrupt("amount", &self.amount))?;
         Ok(Item {
             id: ItemId(self.id),
             product: name("product", &self.product, ProductName::new)?,
             category: name("category", &self.category, Category::new)?,
-            quantity: Quantity::new(dimension, amount),
+            quantity: quantity(&self.unit, self.thousandths)?,
             facts: StorageFacts {
                 location: location(&self.location)?,
                 printed_best_before: date("printed_best_before", self.printed_best_before)?,
@@ -150,8 +153,33 @@ impl ItemRow {
     }
 }
 
-fn amount(quantity: Quantity) -> Result<i64, StoreError> {
-    i64::try_from(quantity.amount()).map_err(|_| corrupt("amount", &quantity.amount()))
+fn quantity(unit: &str, thousandths: i64) -> Result<Quantity, StoreError> {
+    let dimension = Dimension::from_base_unit(unit).map_err(|_| corrupt("unit", &unit))?;
+    let thousandths =
+        u64::try_from(thousandths).map_err(|_| corrupt("thousandths", &thousandths))?;
+    Ok(Quantity::from_thousandths(dimension, thousandths))
+}
+
+fn conversion(from: Quantity, to: Quantity) -> Result<Conversion, StoreError> {
+    Conversion::new(from, to).map_err(|_| corrupt("conversions", &format!("{from} = {to}")))
+}
+
+/// The raw columns of one `conversions` row.
+type ConversionRow = (String, String, i64, String, i64);
+
+fn read_conversion(row: &Row<'_>) -> rusqlite::Result<ConversionRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+    ))
+}
+
+fn thousandths(quantity: Quantity) -> Result<i64, StoreError> {
+    i64::try_from(quantity.thousandths())
+        .map_err(|_| corrupt("thousandths", &quantity.thousandths()))
 }
 
 impl Store for SqliteStore {
@@ -231,11 +259,11 @@ impl Store for SqliteStore {
         self.connection
             .execute(
                 "INSERT INTO items \
-                 (product, amount, unit, location, printed_best_before, opened_on, stored_on) \
+                 (product, thousandths, unit, location, printed_best_before, opened_on, stored_on) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     item.product.as_str(),
-                    amount(item.quantity)?,
+                    thousandths(item.quantity)?,
                     item.quantity.dimension().base_unit(),
                     item.facts.location.name(),
                     item.facts.printed_best_before.map(|d| d.to_string()),
@@ -272,11 +300,11 @@ impl Store for SqliteStore {
     fn update_item(&self, item: &Item) -> Result<(), StoreError> {
         self.connection
             .execute(
-                "UPDATE items SET amount = ?2, unit = ?3, location = ?4, printed_best_before = ?5, \
+                "UPDATE items SET thousandths = ?2, unit = ?3, location = ?4, printed_best_before = ?5, \
                  opened_on = ?6, stored_on = ?7 WHERE id = ?1",
                 params![
                     item.id.0,
-                    amount(item.quantity)?,
+                    thousandths(item.quantity)?,
                     item.quantity.dimension().base_unit(),
                     item.facts.location.name(),
                     item.facts.printed_best_before.map(|d| d.to_string()),
@@ -293,5 +321,78 @@ impl Store for SqliteStore {
             .execute("DELETE FROM items WHERE id = ?1", params![id.0])
             .map_err(boxed)?;
         Ok(())
+    }
+
+    fn conversions(&self, product: &ProductName) -> Result<Vec<Conversion>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT product, from_unit, from_thousandths, to_unit, to_thousandths \
+                 FROM conversions WHERE product = ?1 ORDER BY from_unit, to_unit",
+            )
+            .map_err(boxed)?;
+        let rows = statement
+            .query_map(params![product.as_str()], read_conversion)
+            .map_err(boxed)?;
+        rows.map(|row| {
+            let (_, from_unit, from, to_unit, to) = row.map_err(boxed)?;
+            conversion(quantity(&from_unit, from)?, quantity(&to_unit, to)?)
+        })
+        .collect()
+    }
+
+    fn all_conversions(&self) -> Result<Vec<(ProductName, Conversion)>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT product, from_unit, from_thousandths, to_unit, to_thousandths \
+                 FROM conversions ORDER BY product, from_unit, to_unit",
+            )
+            .map_err(boxed)?;
+        let rows = statement.query_map([], read_conversion).map_err(boxed)?;
+        rows.map(|row| {
+            let (product, from_unit, from, to_unit, to) = row.map_err(boxed)?;
+            Ok((
+                name("product", &product, ProductName::new)?,
+                conversion(quantity(&from_unit, from)?, quantity(&to_unit, to)?)?,
+            ))
+        })
+        .collect()
+    }
+
+    fn set_conversion(
+        &self,
+        product: &ProductName,
+        conversion: Conversion,
+    ) -> Result<(), StoreError> {
+        let from = conversion.from();
+        let to = conversion.to();
+        let transaction = self.connection.unchecked_transaction().map_err(boxed)?;
+        transaction
+            .execute(
+                "DELETE FROM conversions WHERE product = ?1 \
+                 AND ((from_unit = ?2 AND to_unit = ?3) OR (from_unit = ?3 AND to_unit = ?2))",
+                params![
+                    product.as_str(),
+                    from.dimension().base_unit(),
+                    to.dimension().base_unit()
+                ],
+            )
+            .map_err(boxed)?;
+        transaction
+            .execute(
+                "INSERT INTO conversions \
+                 (product, from_unit, from_thousandths, to_unit, to_thousandths) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    product.as_str(),
+                    from.dimension().base_unit(),
+                    thousandths(from)?,
+                    to.dimension().base_unit(),
+                    thousandths(to)?
+                ],
+            )
+            .map_err(boxed)?;
+        transaction.commit().map_err(boxed)
     }
 }

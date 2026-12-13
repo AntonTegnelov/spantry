@@ -3,16 +3,17 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+mod inventory;
+mod recipes;
+mod render;
+
 use chrono::{Local, NaiveDate};
-use clap::{Parser, Subcommand, ValueEnum};
-use spantry_domain::expiry::Location;
-use spantry_domain::inventory::{
-    AddItem, Category, Clock, Consumed, Inventory, Item, ItemId, ItemView, ProductName, ShelfLife,
-};
-use spantry_domain::quantity::Quantity;
+use clap::{Parser, Subcommand};
+use spantry_domain::inventory::{Clock, Inventory};
+use spantry_domain::recipe::Cookbook;
 use spantry_sqlite::SqliteStore;
 
-/// Track the food at home and when it expires.
+/// Track the food at home, its expiry, and the recipes it goes into.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -26,54 +27,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Store a new item.
-    Add {
-        /// What it is, such as "mjölk".
-        product: String,
-        /// How much, such as "1,5 l", "500 g" or "12 st".
-        quantity: Quantity,
-        /// Needed the first time a product is stored, such as "dairy".
-        #[arg(long, short)]
-        category: Option<String>,
-        /// Where it is kept.
-        #[arg(long = "in", default_value = "fridge")]
-        location: Location,
-        /// The best-before date printed on the pack, as YYYY-MM-DD.
-        #[arg(long, short)]
-        best_before: Option<NaiveDate>,
-    },
-    /// List everything, soonest expiry first.
-    List,
-    /// Mark an item as opened today.
-    Open { id: i64 },
-    /// Move an item to another place.
-    Move { id: i64, location: Location },
-    /// Use or eat some of an item, or all of it when no quantity is given.
-    Eat { id: i64, quantity: Option<Quantity> },
-    /// Throw an item away.
-    Discard { id: i64 },
-    /// Show or change how long each category keeps.
+    #[command(flatten)]
+    Inventory(inventory::InventoryCommand),
+    /// Add, show and remove recipes.
     #[command(subcommand)]
-    ShelfLife(ShelfLifeCommand),
-}
-
-#[derive(Subcommand)]
-enum ShelfLifeCommand {
-    /// Show the shelf-life table.
-    List,
-    /// Set how many days a category keeps in one place and state.
-    Set {
-        category: String,
-        location: Location,
-        state: State,
-        days: u32,
-    },
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum State {
-    Unopened,
-    Opened,
+    Recipe(recipes::RecipeCommand),
+    /// The batch dishes in regular use.
+    #[command(subcommand)]
+    Rotation(recipes::RotationCommand),
 }
 
 struct SystemClock;
@@ -86,7 +47,7 @@ impl Clock for SystemClock {
 
 /// A failure the user can act on, reported on stderr with a non-zero exit.
 #[derive(Debug)]
-struct Failure(String);
+pub struct Failure(String);
 
 impl<E: std::error::Error> From<E> for Failure {
     fn from(error: E) -> Self {
@@ -116,8 +77,14 @@ fn run(cli: Cli) -> Result<String, Failure> {
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)?;
     }
-    let inventory = Inventory::new(SqliteStore::open(&path)?, SystemClock);
-    execute(&inventory, cli.command)
+    let store = SqliteStore::open(&path)?;
+    match cli.command {
+        Command::Inventory(command) => {
+            inventory::execute(&Inventory::new(&store, SystemClock), command)
+        }
+        Command::Recipe(command) => recipes::execute_recipe(&Cookbook::new(&store), command),
+        Command::Rotation(command) => recipes::execute_rotation(&Cookbook::new(&store), command),
+    }
 }
 
 fn default_database() -> Result<PathBuf, Failure> {
@@ -130,147 +97,4 @@ fn default_database() -> Result<PathBuf, Failure> {
             })?,
     };
     Ok(data.join("spantry/spantry.db"))
-}
-
-fn execute(
-    inventory: &Inventory<SqliteStore, SystemClock>,
-    command: Command,
-) -> Result<String, Failure> {
-    Ok(match command {
-        Command::Add {
-            product,
-            quantity,
-            category,
-            location,
-            best_before,
-        } => {
-            let view = inventory.add(AddItem {
-                product: ProductName::new(&product)?,
-                category: category.as_deref().map(Category::new).transpose()?,
-                quantity,
-                location,
-                printed_best_before: best_before,
-            })?;
-            format!("Added {}\n", describe(&view))
-        }
-        Command::List => render_list(&inventory.list()?),
-        Command::Open { id } => format!("Opened {}\n", describe(&inventory.open(ItemId(id))?)),
-        Command::Move { id, location } => {
-            format!(
-                "Moved {}\n",
-                describe(&inventory.move_to(ItemId(id), location)?)
-            )
-        }
-        Command::Eat { id, quantity } => match inventory.consume(ItemId(id), quantity)? {
-            Consumed::Remaining(view) => format!("Left: {}\n", describe(&view)),
-            Consumed::Finished(item) => format!("Finished {}\n", name(&item)),
-        },
-        Command::Discard { id } => format!("Discarded {}\n", name(&inventory.discard(ItemId(id))?)),
-        Command::ShelfLife(ShelfLifeCommand::List) => render_shelf_lives(&inventory.shelf_lives()?),
-        Command::ShelfLife(ShelfLifeCommand::Set {
-            category,
-            location,
-            state,
-            days,
-        }) => {
-            let shelf_life = ShelfLife {
-                category: Category::new(&category)?,
-                location,
-                opened: matches!(state, State::Opened),
-                days,
-            };
-            inventory.set_shelf_life(&shelf_life)?;
-            format!(
-                "{category} keeps {days} days {} in the {location}\n",
-                state_name(shelf_life.opened)
-            )
-        }
-    })
-}
-
-fn name(item: &Item) -> String {
-    format!("#{} {} ({})", item.id, item.product, item.quantity)
-}
-
-fn describe(view: &ItemView) -> String {
-    format!(
-        "{} in the {}, {}",
-        name(&view.item),
-        view.item.facts.location,
-        expiry_text(view)
-    )
-}
-
-fn expiry_text(view: &ItemView) -> String {
-    match view.days_left {
-        days if days < 0 => format!("expired {} ({} days ago)", view.expires_on, -days),
-        0 => format!("expires {} (today)", view.expires_on),
-        1 => format!("expires {} (tomorrow)", view.expires_on),
-        days => format!("expires {} (in {days} days)", view.expires_on),
-    }
-}
-
-fn state_name(opened: bool) -> &'static str {
-    if opened { "opened" } else { "unopened" }
-}
-
-fn render_list(views: &[ItemView]) -> String {
-    if views.is_empty() {
-        return "Nothing stored.\n".to_owned();
-    }
-    let rows: Vec<[String; 6]> = views
-        .iter()
-        .map(|view| {
-            [
-                view.item.id.to_string(),
-                view.item.product.to_string(),
-                view.item.quantity.to_string(),
-                view.item.facts.location.to_string(),
-                state_name(view.item.facts.is_opened()).to_owned(),
-                expiry_text(view),
-            ]
-        })
-        .collect();
-    table(
-        ["id", "product", "quantity", "where", "state", "expiry"],
-        &rows,
-    )
-}
-
-fn render_shelf_lives(rows: &[ShelfLife]) -> String {
-    let rows: Vec<[String; 4]> = rows
-        .iter()
-        .map(|row| {
-            [
-                row.category.to_string(),
-                row.location.to_string(),
-                state_name(row.opened).to_owned(),
-                row.days.to_string(),
-            ]
-        })
-        .collect();
-    table(["category", "where", "state", "days"], &rows)
-}
-
-/// Left-aligned columns separated by two spaces.
-fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> String {
-    let mut widths = header.map(|title| title.chars().count());
-    for row in rows {
-        for (width, cell) in widths.iter_mut().zip(row) {
-            *width = (*width).max(cell.chars().count());
-        }
-    }
-    let line = |cells: Vec<&str>| {
-        let padded: Vec<String> = cells
-            .iter()
-            .zip(widths)
-            .map(|(cell, width)| format!("{cell:<width$}"))
-            .collect();
-        format!("{}\n", padded.join("  ").trim_end())
-    };
-    let mut output = line(header.to_vec());
-    for row in rows {
-        output.push_str(&line(row.iter().map(String::as_str).collect()));
-    }
-    output
 }
