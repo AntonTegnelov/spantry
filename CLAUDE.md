@@ -20,4 +20,4 @@ mise exec -- cargo clippy --workspace --all-targets --locked -- -D warnings
 mise exec -- cargo test --workspace --locked
 ```
 
-All three must be clean before a PR is marked ready. To try the CLI against a throwaway database: `mise exec -- cargo run -q -p spantry-cli -- --db /tmp/try.db list`.
+CI runs the same format check, clippy and tests on every pull request. All three must be clean before a PR is marked ready. To try the CLI against a throwaway database: `mise exec -- cargo run -q -p spantry-cli -- --db /tmp/try.db list`.
