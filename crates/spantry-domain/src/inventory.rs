@@ -1,5 +1,6 @@
 //! The food in the home: what there is, how much, where, and when it expires.
 
+use std::cmp::Ordering;
 use std::fmt;
 
 use chrono::NaiveDate;
@@ -439,17 +440,7 @@ impl<S: Store, C: Clock> Inventory<S, C> {
         let mut item = self.find(id)?;
         let remaining = match quantity {
             Some(taken) if taken.is_zero() => return Err(InventoryError::NothingTaken(id)),
-            Some(taken) => {
-                let conversions = self.store.conversions(&item.product)?;
-                let taken =
-                    convert(taken, item.quantity.dimension(), &conversions).map_err(|source| {
-                        InventoryError::Conversion {
-                            product: item.product.clone(),
-                            source,
-                        }
-                    })?;
-                item.quantity.checked_sub(taken)?
-            }
+            Some(taken) => self.remaining_after(&item, taken)?,
             None => Quantity::from_thousandths(item.quantity.dimension(), 0),
         };
         if remaining.is_zero() {
@@ -461,6 +452,43 @@ impl<S: Store, C: Clock> Inventory<S, C> {
             item.facts.opened_on = Some(self.clock.today());
         }
         self.save(item).map(Consumed::Remaining)
+    }
+
+    /// What is left of `item` after taking `taken`, comparing in the unit
+    /// `taken` is given in, so that rounding through a conversion can neither
+    /// leave a residue nor refuse the last of an item.
+    fn remaining_after(&self, item: &Item, taken: Quantity) -> Result<Quantity, InventoryError> {
+        let conversions = self.store.conversions(&item.product)?;
+        let convert_to = |quantity: Quantity, dimension| {
+            convert(quantity, dimension, &conversions).map_err(|source| {
+                InventoryError::Conversion {
+                    product: item.product.clone(),
+                    source,
+                }
+            })
+        };
+        let held = convert_to(item.quantity, taken.dimension())?;
+        let none_left = Quantity::from_thousandths(item.quantity.dimension(), 0);
+        match taken.thousandths().cmp(&held.thousandths()) {
+            Ordering::Greater => Err(QuantityError::NotEnough {
+                available: held,
+                wanted: taken,
+            }
+            .into()),
+            Ordering::Equal => Ok(none_left),
+            Ordering::Less => {
+                let in_item_unit = convert_to(taken, item.quantity.dimension())?;
+                if in_item_unit.is_zero() {
+                    return Err(InventoryError::NothingTaken(item.id));
+                }
+                let left = item.quantity.checked_sub(in_item_unit)?;
+                if convert_to(left, taken.dimension())?.is_zero() {
+                    Ok(none_left)
+                } else {
+                    Ok(left)
+                }
+            }
+        }
     }
 
     /// Every known conversion between mass, volume and count, by product.

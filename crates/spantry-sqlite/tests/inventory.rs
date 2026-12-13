@@ -399,3 +399,44 @@ fn a_new_conversion_between_the_same_dimensions_replaces_the_old_one() {
         )]
     );
 }
+
+#[test]
+fn an_amount_that_converts_to_nothing_is_refused() {
+    let (inventory, _) = inventory();
+    let added = inventory
+        .add(request("ägg", Some("eggs"), "12 st", Location::Fridge))
+        .unwrap();
+    let egg = Conversion::new(quantity("1 st"), quantity("60 g")).unwrap();
+    inventory
+        .set_conversion(&ProductName::new("ägg").unwrap(), egg)
+        .unwrap();
+
+    let result = inventory.consume(
+        added.item.id,
+        Some(Quantity::from_thousandths(Dimension::Mass, 1)),
+    );
+
+    assert!(matches!(result, Err(InventoryError::NothingTaken(_))));
+    assert_eq!(inventory.list().unwrap(), vec![added]);
+}
+
+#[test]
+fn eating_all_of_an_item_in_a_converted_unit_finishes_it_despite_rounding() {
+    let (inventory, _) = inventory();
+    let id = inventory
+        .add(request("ost", Some("dairy"), "100 g", Location::Fridge))
+        .unwrap()
+        .item
+        .id;
+    let slices = Conversion::new(quantity("3 st"), quantity("100 g")).unwrap();
+    inventory
+        .set_conversion(&ProductName::new("ost").unwrap(), slices)
+        .unwrap();
+
+    inventory.consume(id, Some(quantity("1 st"))).unwrap();
+    inventory.consume(id, Some(quantity("1 st"))).unwrap();
+    let last = inventory.consume(id, Some(quantity("1 st"))).unwrap();
+
+    assert!(matches!(last, Consumed::Finished(_)));
+    assert_eq!(inventory.list().unwrap(), vec![]);
+}

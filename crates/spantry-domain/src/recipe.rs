@@ -103,9 +103,9 @@ pub enum IngredientError {
 impl FromStr for Ingredient {
     type Err = IngredientError;
 
-    /// Parses "500 g köttfärs" or "½ tsk salt".
+    /// Parses "500 g köttfärs", "½ tsk salt", or "3 ägg" for three pieces.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let (quantity, rest) = Quantity::parse_prefix(text)?;
+        let (quantity, rest) = Quantity::parse_prefix_counting(text)?;
         let product = ProductName::new(rest)
             .map_err(|EmptyName| IngredientError::NoProduct(text.to_owned()))?;
         Ok(Ingredient { product, quantity })

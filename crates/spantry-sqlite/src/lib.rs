@@ -324,12 +324,21 @@ impl Store for SqliteStore {
     }
 
     fn conversions(&self, product: &ProductName) -> Result<Vec<Conversion>, StoreError> {
-        Ok(self
-            .all_conversions()?
-            .into_iter()
-            .filter(|(name, _)| name == product)
-            .map(|(_, conversion)| conversion)
-            .collect())
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT product, from_unit, from_thousandths, to_unit, to_thousandths \
+                 FROM conversions WHERE product = ?1 ORDER BY from_unit, to_unit",
+            )
+            .map_err(boxed)?;
+        let rows = statement
+            .query_map(params![product.as_str()], read_conversion)
+            .map_err(boxed)?;
+        rows.map(|row| {
+            let (_, from_unit, from, to_unit, to) = row.map_err(boxed)?;
+            conversion(quantity(&from_unit, from)?, quantity(&to_unit, to)?)
+        })
+        .collect()
     }
 
     fn all_conversions(&self) -> Result<Vec<(ProductName, Conversion)>, StoreError> {

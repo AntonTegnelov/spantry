@@ -156,20 +156,6 @@ impl Quantity {
         Ok(Quantity::from_thousandths(self.dimension, thousandths))
     }
 
-    /// The sum of two quantities of the same dimension.
-    ///
-    /// # Errors
-    /// [`QuantityError::DimensionMismatch`] when the dimensions differ, and
-    /// [`QuantityError::Overflow`] when the sum does not fit.
-    pub fn checked_add(self, other: Quantity) -> Result<Quantity, QuantityError> {
-        self.same_dimension(other)?;
-        let thousandths = self
-            .thousandths
-            .checked_add(other.thousandths)
-            .ok_or_else(|| QuantityError::Overflow(format!("{self} plus {other}")))?;
-        Ok(Quantity::from_thousandths(self.dimension, thousandths))
-    }
-
     /// This quantity scaled by `numerator / denominator`, rounded to the
     /// nearest thousandth of the base unit, in `dimension`.
     ///
@@ -293,19 +279,37 @@ impl Quantity {
     /// # Errors
     /// The same errors as [`Quantity::from_str`].
     pub fn parse_prefix(text: &str) -> Result<(Quantity, &str), QuantityError> {
+        Self::parse_prefix_as(text, false)
+    }
+
+    /// Like [`Quantity::parse_prefix`], but a number followed by a word that
+    /// is not a unit counts pieces, so "3 ägg" gives 3 st and "ägg".
+    ///
+    /// # Errors
+    /// The same errors as [`Quantity::from_str`], except that an unknown unit
+    /// is read as the start of the rest.
+    pub fn parse_prefix_counting(text: &str) -> Result<(Quantity, &str), QuantityError> {
+        Self::parse_prefix_as(text, true)
+    }
+
+    fn parse_prefix_as(
+        text: &str,
+        count_without_unit: bool,
+    ) -> Result<(Quantity, &str), QuantityError> {
         let malformed = || QuantityError::Malformed(text.to_owned());
         let (number, rest) = split_number(text.trim_start()).ok_or_else(malformed)?;
         let rest = rest.trim_start();
         let unit_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        let (unit, rest) = rest.split_at(unit_end);
+        let (unit, after_unit) = rest.split_at(unit_end);
         if unit.is_empty() {
             return Err(malformed());
         }
-        let unit = unit.to_lowercase();
-        let &(_, dimension, factor) = UNITS
-            .iter()
-            .find(|(name, _, _)| *name == unit)
-            .ok_or(QuantityError::UnknownUnit(unit))?;
+        let lower = unit.to_lowercase();
+        let (dimension, factor, rest) = match UNITS.iter().find(|(name, _, _)| *name == lower) {
+            Some(&(_, dimension, factor)) => (dimension, factor, after_unit),
+            None if count_without_unit => (Dimension::Count, 1000, rest),
+            None => return Err(QuantityError::UnknownUnit(lower)),
+        };
 
         let product = u128::from(number.numerator) * u128::from(factor);
         let denominator = u128::from(number.denominator);

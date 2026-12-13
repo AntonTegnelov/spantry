@@ -139,12 +139,3 @@ fn scaling_keeps_thousandths_and_rounds_to_the_nearest() {
         Ok(Quantity::from_thousandths(Dimension::Mass, 33_333))
     );
 }
-
-#[test]
-fn adding_within_a_dimension_sums_and_across_is_an_error() {
-    assert_eq!(q("2 dl").checked_add(q("1 l")), Ok(q("12 dl")));
-    assert!(matches!(
-        q("2 dl").checked_add(q("1 st")),
-        Err(QuantityError::DimensionMismatch { .. })
-    ));
-}

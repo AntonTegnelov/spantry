@@ -74,3 +74,9 @@ fn tags_parse_from_english_and_swedish_names() {
         assert_eq!(text.parse::<Tag>(), Ok(tag), "{text}");
     }
 }
+
+#[test]
+fn a_counted_ingredient_may_leave_out_st() {
+    assert_eq!(ingredient("3 ägg"), ingredient("3 st ägg"));
+    assert_eq!(ingredient("2 gul lök"), ingredient("2 st gul lök"));
+}
