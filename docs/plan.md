@@ -63,7 +63,7 @@ Further adapter crates (vision model, ICA, Athenus, MCP) are added when their st
 ### Tooling
 
 - Rust stable, edition 2024, pinned in `mise.toml`.
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` in CI on every PR.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` in CI on every PR (the workflow waits on issue #5; until then they run locally before every merge).
 - Libraries: `serde`, `thiserror` for the error hierarchy, `tracing` for logs, `clap` for the CLI, `axum` and `tokio` for the server, `sqlx` with SQLite for storage (checked queries, built-in migrations), `chrono` for dates (the most established choice).
 
 ## Steps

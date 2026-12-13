@@ -6,4 +6,4 @@ It is being rebuilt in Rust from scratch. The goals are in [docs/vision.md](docs
 
 ## Development
 
-The Rust toolchain is pinned in `mise.toml`. With [mise](https://mise.jdx.dev) installed, `mise install` sets it up and `mise exec -- cargo test --workspace` runs the tests. [CLAUDE.md](CLAUDE.md) lists the full set of checks.
+The Rust toolchain is pinned in `mise.toml`. With [mise](https://mise.jdx.dev) installed, `mise install` sets it up and `mise exec -- cargo test --workspace --locked` runs the tests. [CLAUDE.md](CLAUDE.md) lists the full set of checks.
