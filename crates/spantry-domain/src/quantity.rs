@@ -1,8 +1,9 @@
 //! Amounts of food with a unit: mass, volume or a count of pieces.
 //!
-//! A quantity is stored as a whole number of its dimension's base unit
-//! (grams, millilitres or pieces). Quantities of different dimensions never
-//! convert into each other here; that needs per-product knowledge.
+//! A quantity is stored as a whole number of thousandths of its dimension's
+//! base unit (gram, millilitre or piece), which holds half a teaspoon or
+//! half an onion exactly. Quantities of different dimensions never convert
+//! into each other here; that needs per-product knowledge.
 
 use std::fmt;
 use std::str::FromStr;
@@ -42,48 +43,57 @@ impl Dimension {
         }
     }
 
-    /// Units shown to the user, largest first, as (name, base units per unit).
+    /// Units shown to the user, largest first, as (name, thousandths of the base unit).
     fn display_units(self) -> &'static [(&'static str, u64)] {
         match self {
-            Dimension::Mass => &[("kg", 1000), ("g", 1)],
-            Dimension::Volume => &[("l", 1000), ("dl", 100), ("ml", 1)],
-            Dimension::Count => &[("st", 1)],
+            Dimension::Mass => &[("kg", 1_000_000), ("g", 1000)],
+            Dimension::Volume => &[("l", 1_000_000), ("dl", 100_000), ("ml", 1000)],
+            Dimension::Count => &[("st", 1000)],
         }
     }
 }
 
-/// Every unit accepted when parsing, as (name, dimension, base units per unit).
+/// Every unit accepted when parsing, as (name, dimension, thousandths of the base unit).
 const UNITS: &[(&str, Dimension, u64)] = &[
-    ("kg", Dimension::Mass, 1000),
-    ("hg", Dimension::Mass, 100),
-    ("g", Dimension::Mass, 1),
-    ("l", Dimension::Volume, 1000),
-    ("dl", Dimension::Volume, 100),
-    ("cl", Dimension::Volume, 10),
-    ("msk", Dimension::Volume, 15),
-    ("tsk", Dimension::Volume, 5),
-    ("krm", Dimension::Volume, 1),
-    ("ml", Dimension::Volume, 1),
-    ("st", Dimension::Count, 1),
+    ("kg", Dimension::Mass, 1_000_000),
+    ("hg", Dimension::Mass, 100_000),
+    ("g", Dimension::Mass, 1000),
+    ("l", Dimension::Volume, 1_000_000),
+    ("dl", Dimension::Volume, 100_000),
+    ("cl", Dimension::Volume, 10_000),
+    ("msk", Dimension::Volume, 15_000),
+    ("tsk", Dimension::Volume, 5000),
+    ("krm", Dimension::Volume, 1000),
+    ("ml", Dimension::Volume, 1000),
+    ("st", Dimension::Count, 1000),
 ];
 
-/// An amount in a dimension's base unit.
+/// Fractions written as one character, as (character, numerator, denominator).
+const VULGAR_FRACTIONS: &[(char, u64, u64)] = &[
+    ('½', 1, 2),
+    ('¼', 1, 4),
+    ('¾', 3, 4),
+    ('⅓', 1, 3),
+    ('⅔', 2, 3),
+];
+
+/// An amount in thousandths of a dimension's base unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Quantity {
     dimension: Dimension,
-    amount: u64,
+    thousandths: u64,
 }
 
 /// Why a quantity could not be parsed or combined.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum QuantityError {
-    #[error("{0:?} is not an amount followed by a unit, such as \"1,5 l\" or \"500 g\"")]
+    #[error("{0:?} is not an amount followed by a unit, such as \"1,5 l\", \"500 g\" or \"½ tsk\"")]
     Malformed(String),
     #[error("unknown unit {0:?}; known units are kg, hg, g, l, dl, cl, msk, tsk, krm, ml and st")]
     UnknownUnit(String),
     #[error("{0:?} is nothing; give an amount above zero")]
     Zero(String),
-    #[error("{0:?} is finer than the smallest unit (1 g, 1 ml or 1 st)")]
+    #[error("{0:?} is finer than a thousandth of a gram, millilitre or piece")]
     TooPrecise(String),
     #[error(
         "cannot combine {left} with {right}: one is {left_dimension:?}, the other {right_dimension:?}"
@@ -99,13 +109,18 @@ pub enum QuantityError {
         available: Quantity,
         wanted: Quantity,
     },
+    #[error("{0} is too large to work with")]
+    Overflow(String),
 }
 
 impl Quantity {
-    /// A quantity of `amount` base units of `dimension`.
+    /// A quantity of `thousandths` thousandths of the base unit of `dimension`.
     #[must_use]
-    pub fn new(dimension: Dimension, amount: u64) -> Self {
-        Quantity { dimension, amount }
+    pub fn from_thousandths(dimension: Dimension, thousandths: u64) -> Self {
+        Quantity {
+            dimension,
+            thousandths,
+        }
     }
 
     #[must_use]
@@ -113,15 +128,15 @@ impl Quantity {
         self.dimension
     }
 
-    /// The amount in the dimension's base unit.
+    /// The amount in thousandths of the dimension's base unit.
     #[must_use]
-    pub fn amount(self) -> u64 {
-        self.amount
+    pub fn thousandths(self) -> u64 {
+        self.thousandths
     }
 
     #[must_use]
     pub fn is_zero(self) -> bool {
-        self.amount == 0
+        self.thousandths == 0
     }
 
     /// What is left after taking `taken` from `self`.
@@ -130,22 +145,182 @@ impl Quantity {
     /// [`QuantityError::DimensionMismatch`] when the dimensions differ, and
     /// [`QuantityError::NotEnough`] when `taken` is larger than `self`.
     pub fn checked_sub(self, taken: Quantity) -> Result<Quantity, QuantityError> {
-        if self.dimension != taken.dimension {
-            return Err(QuantityError::DimensionMismatch {
+        self.same_dimension(taken)?;
+        let thousandths =
+            self.thousandths
+                .checked_sub(taken.thousandths)
+                .ok_or(QuantityError::NotEnough {
+                    available: self,
+                    wanted: taken,
+                })?;
+        Ok(Quantity::from_thousandths(self.dimension, thousandths))
+    }
+
+    /// The sum of two quantities of the same dimension.
+    ///
+    /// # Errors
+    /// [`QuantityError::DimensionMismatch`] when the dimensions differ, and
+    /// [`QuantityError::Overflow`] when the sum does not fit.
+    pub fn checked_add(self, other: Quantity) -> Result<Quantity, QuantityError> {
+        self.same_dimension(other)?;
+        let thousandths = self
+            .thousandths
+            .checked_add(other.thousandths)
+            .ok_or_else(|| QuantityError::Overflow(format!("{self} plus {other}")))?;
+        Ok(Quantity::from_thousandths(self.dimension, thousandths))
+    }
+
+    /// This quantity scaled by `numerator / denominator`, rounded to the
+    /// nearest thousandth of the base unit, in `dimension`.
+    ///
+    /// # Errors
+    /// [`QuantityError::Overflow`] when the result does not fit.
+    ///
+    /// # Panics
+    /// When `denominator` is zero.
+    pub fn scaled(
+        self,
+        numerator: u64,
+        denominator: u64,
+        dimension: Dimension,
+    ) -> Result<Quantity, QuantityError> {
+        assert_ne!(denominator, 0, "a scale needs a non-zero denominator");
+        let product = u128::from(self.thousandths) * u128::from(numerator);
+        let rounded = (product + u128::from(denominator) / 2) / u128::from(denominator);
+        let thousandths = u64::try_from(rounded).map_err(|_| {
+            QuantityError::Overflow(format!("{self} times {numerator}/{denominator}"))
+        })?;
+        Ok(Quantity::from_thousandths(dimension, thousandths))
+    }
+
+    fn same_dimension(self, other: Quantity) -> Result<(), QuantityError> {
+        if self.dimension == other.dimension {
+            Ok(())
+        } else {
+            Err(QuantityError::DimensionMismatch {
                 left: self,
-                right: taken,
+                right: other,
                 left_dimension: self.dimension,
-                right_dimension: taken.dimension,
-            });
+                right_dimension: other.dimension,
+            })
         }
-        let amount = self
-            .amount
-            .checked_sub(taken.amount)
-            .ok_or(QuantityError::NotEnough {
-                available: self,
-                wanted: taken,
-            })?;
-        Ok(Quantity::new(self.dimension, amount))
+    }
+}
+
+/// A non-negative number as written: a decimal or a fraction.
+struct Number {
+    numerator: u64,
+    denominator: u64,
+    /// Whether rounding to a thousandth is acceptable (fractions such as ⅓
+    /// cannot be written exactly; a decimal with too many digits can).
+    may_round: bool,
+}
+
+/// Splits `text` into the leading number and the rest.
+///
+/// Accepts "2", "1,5", "1.5", "1/2", "½" and "1½".
+fn split_number(text: &str) -> Option<(Number, &str)> {
+    let end = text
+        .char_indices()
+        .find(|&(_, c)| {
+            !(c.is_ascii_digit() || c == ',' || c == '.' || c == '/' || vulgar(c).is_some())
+        })
+        .map_or(text.len(), |(index, _)| index);
+    let (written, rest) = text.split_at(end);
+    parse_number(written).map(|number| (number, rest))
+}
+
+fn vulgar(c: char) -> Option<(u64, u64)> {
+    VULGAR_FRACTIONS
+        .iter()
+        .find(|(character, _, _)| *character == c)
+        .map(|&(_, numerator, denominator)| (numerator, denominator))
+}
+
+fn digits(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+fn parse_number(written: &str) -> Option<Number> {
+    if let Some(last) = written.chars().last()
+        && let Some((numerator, denominator)) = vulgar(last)
+    {
+        let whole = &written[..written.len() - last.len_utf8()];
+        let whole = if whole.is_empty() { 0 } else { digits(whole)? };
+        return Some(Number {
+            numerator: whole.checked_mul(denominator)?.checked_add(numerator)?,
+            denominator,
+            may_round: true,
+        });
+    }
+    if let Some((numerator, denominator)) = written.split_once('/') {
+        let denominator = digits(denominator)?;
+        if denominator == 0 {
+            return None;
+        }
+        return Some(Number {
+            numerator: digits(numerator)?,
+            denominator,
+            may_round: true,
+        });
+    }
+    let (whole, fraction) = written.split_once([',', '.']).unwrap_or((written, ""));
+    let whole = digits(whole)?;
+    if fraction.is_empty() {
+        return Some(Number {
+            numerator: whole,
+            denominator: 1,
+            may_round: false,
+        });
+    }
+    let denominator = 10u64.checked_pow(u32::try_from(fraction.len()).ok()?)?;
+    Some(Number {
+        numerator: whole
+            .checked_mul(denominator)?
+            .checked_add(digits(fraction)?)?,
+        denominator,
+        may_round: false,
+    })
+}
+
+impl Quantity {
+    /// Parses a quantity at the start of `text` and returns it with the rest
+    /// of the text, so "500 g köttfärs" gives 500 g and "köttfärs".
+    ///
+    /// # Errors
+    /// The same errors as [`Quantity::from_str`].
+    pub fn parse_prefix(text: &str) -> Result<(Quantity, &str), QuantityError> {
+        let malformed = || QuantityError::Malformed(text.to_owned());
+        let (number, rest) = split_number(text.trim_start()).ok_or_else(malformed)?;
+        let rest = rest.trim_start();
+        let unit_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let (unit, rest) = rest.split_at(unit_end);
+        if unit.is_empty() {
+            return Err(malformed());
+        }
+        let unit = unit.to_lowercase();
+        let &(_, dimension, factor) = UNITS
+            .iter()
+            .find(|(name, _, _)| *name == unit)
+            .ok_or(QuantityError::UnknownUnit(unit))?;
+
+        let product = u128::from(number.numerator) * u128::from(factor);
+        let denominator = u128::from(number.denominator);
+        if !number.may_round && product % denominator != 0 {
+            return Err(QuantityError::TooPrecise(text.trim().to_owned()));
+        }
+        let thousandths = u64::try_from((product + denominator / 2) / denominator)
+            .map_err(|_| QuantityError::Overflow(text.trim().to_owned()))?;
+        if thousandths == 0 {
+            return Err(QuantityError::Zero(text.trim().to_owned()));
+        }
+        Ok((
+            Quantity::from_thousandths(dimension, thousandths),
+            rest.trim_start(),
+        ))
     }
 }
 
@@ -153,62 +328,32 @@ impl FromStr for Quantity {
     type Err = QuantityError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let malformed = || QuantityError::Malformed(text.to_owned());
-        let trimmed = text.trim();
-        let split = trimmed
-            .find(|c: char| !(c.is_ascii_digit() || c == ',' || c == '.'))
-            .ok_or_else(malformed)?;
-        let (number, unit) = trimmed.split_at(split);
-        let unit = unit.trim().to_lowercase();
-        let &(_, dimension, factor) = UNITS
-            .iter()
-            .find(|(name, _, _)| *name == unit)
-            .ok_or_else(|| QuantityError::UnknownUnit(unit.clone()))?;
-
-        let (whole, fraction) = match number.split_once([',', '.']) {
-            Some((whole, fraction)) => (whole, fraction),
-            None => (number, ""),
-        };
-        if whole.is_empty() || fraction.contains([',', '.']) {
-            return Err(malformed());
+        let (quantity, rest) = Quantity::parse_prefix(text)?;
+        if rest.is_empty() {
+            Ok(quantity)
+        } else {
+            Err(QuantityError::Malformed(text.to_owned()))
         }
-        let whole: u64 = whole.parse().map_err(|_| malformed())?;
-        let mut amount = whole.checked_mul(factor).ok_or_else(malformed)?;
-        let mut scale = factor;
-        for digit in fraction.chars() {
-            let digit = u64::from(digit.to_digit(10).ok_or_else(malformed)?);
-            if !scale.is_multiple_of(10) {
-                if digit == 0 {
-                    continue;
-                }
-                return Err(QuantityError::TooPrecise(text.to_owned()));
-            }
-            scale /= 10;
-            amount = amount.checked_add(digit * scale).ok_or_else(malformed)?;
-        }
-        if amount == 0 {
-            return Err(QuantityError::Zero(text.to_owned()));
-        }
-        Ok(Quantity::new(dimension, amount))
     }
 }
 
 impl fmt::Display for Quantity {
-    /// Shows the largest unit that fits the amount with at most two decimals.
+    /// Shows the largest unit that fits the amount with at most two decimals,
+    /// falling back to the base unit with up to three.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let units = self.dimension.display_units();
         let &(name, size) = units
             .iter()
             .find(|&&(_, size)| {
-                self.amount >= size && self.amount.is_multiple_of(size.div_ceil(100))
+                self.thousandths >= size && self.thousandths.is_multiple_of(size / 100)
             })
             .unwrap_or(&units[units.len() - 1]);
-        let whole = self.amount / size;
-        let hundredths = (self.amount % size) * 100 / size;
-        if hundredths == 0 {
+        let whole = self.thousandths / size;
+        let thousandths_of_unit = (self.thousandths % size) * 1000 / size;
+        if thousandths_of_unit == 0 {
             write!(f, "{whole} {name}")
         } else {
-            let decimals = format!("{hundredths:02}");
+            let decimals = format!("{thousandths_of_unit:03}");
             write!(f, "{whole},{} {name}", decimals.trim_end_matches('0'))
         }
     }

@@ -366,7 +366,7 @@ impl<S: Store, C: Clock> Inventory<S, C> {
         let remaining = match quantity {
             Some(taken) if taken.is_zero() => return Err(InventoryError::NothingTaken(id)),
             Some(taken) => item.quantity.checked_sub(taken)?,
-            None => Quantity::new(item.quantity.dimension(), 0),
+            None => Quantity::from_thousandths(item.quantity.dimension(), 0),
         };
         if remaining.is_zero() {
             self.store.remove_item(id)?;

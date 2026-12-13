@@ -14,6 +14,7 @@ use spantry_domain::quantity::{Dimension, Quantity};
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_inventory.sql"),
     include_str!("../migrations/002_seed_shelf_life.sql"),
+    include_str!("../migrations/003_thousandths.sql"),
 ];
 
 /// A [`Store`] backed by one SQLite database.
@@ -101,7 +102,7 @@ struct ItemRow {
     id: i64,
     product: String,
     category: String,
-    amount: i64,
+    thousandths: i64,
     unit: String,
     location: String,
     printed_best_before: Option<String>,
@@ -109,7 +110,7 @@ struct ItemRow {
     stored_on: String,
 }
 
-const ITEM_COLUMNS: &str = "items.id, items.product, products.category, items.amount, items.unit, \
+const ITEM_COLUMNS: &str = "items.id, items.product, products.category, items.thousandths, items.unit, \
      items.location, items.printed_best_before, items.opened_on, items.stored_on \
      FROM items JOIN products ON products.name = items.product";
 
@@ -119,7 +120,7 @@ impl ItemRow {
             id: row.get(0)?,
             product: row.get(1)?,
             category: row.get(2)?,
-            amount: row.get(3)?,
+            thousandths: row.get(3)?,
             unit: row.get(4)?,
             location: row.get(5)?,
             printed_best_before: row.get(6)?,
@@ -131,12 +132,13 @@ impl ItemRow {
     fn into_item(self) -> Result<Item, StoreError> {
         let dimension =
             Dimension::from_base_unit(&self.unit).map_err(|_| corrupt("unit", &self.unit))?;
-        let amount = u64::try_from(self.amount).map_err(|_| corrupt("amount", &self.amount))?;
+        let thousandths = u64::try_from(self.thousandths)
+            .map_err(|_| corrupt("thousandths", &self.thousandths))?;
         Ok(Item {
             id: ItemId(self.id),
             product: name("product", &self.product, ProductName::new)?,
             category: name("category", &self.category, Category::new)?,
-            quantity: Quantity::new(dimension, amount),
+            quantity: Quantity::from_thousandths(dimension, thousandths),
             facts: StorageFacts {
                 location: location(&self.location)?,
                 printed_best_before: date("printed_best_before", self.printed_best_before)?,
@@ -150,8 +152,9 @@ impl ItemRow {
     }
 }
 
-fn amount(quantity: Quantity) -> Result<i64, StoreError> {
-    i64::try_from(quantity.amount()).map_err(|_| corrupt("amount", &quantity.amount()))
+fn thousandths(quantity: Quantity) -> Result<i64, StoreError> {
+    i64::try_from(quantity.thousandths())
+        .map_err(|_| corrupt("thousandths", &quantity.thousandths()))
 }
 
 impl Store for SqliteStore {
@@ -231,11 +234,11 @@ impl Store for SqliteStore {
         self.connection
             .execute(
                 "INSERT INTO items \
-                 (product, amount, unit, location, printed_best_before, opened_on, stored_on) \
+                 (product, thousandths, unit, location, printed_best_before, opened_on, stored_on) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     item.product.as_str(),
-                    amount(item.quantity)?,
+                    thousandths(item.quantity)?,
                     item.quantity.dimension().base_unit(),
                     item.facts.location.name(),
                     item.facts.printed_best_before.map(|d| d.to_string()),
@@ -272,11 +275,11 @@ impl Store for SqliteStore {
     fn update_item(&self, item: &Item) -> Result<(), StoreError> {
         self.connection
             .execute(
-                "UPDATE items SET amount = ?2, unit = ?3, location = ?4, printed_best_before = ?5, \
+                "UPDATE items SET thousandths = ?2, unit = ?3, location = ?4, printed_best_before = ?5, \
                  opened_on = ?6, stored_on = ?7 WHERE id = ?1",
                 params![
                     item.id.0,
-                    amount(item.quantity)?,
+                    thousandths(item.quantity)?,
                     item.quantity.dimension().base_unit(),
                     item.facts.location.name(),
                     item.facts.printed_best_before.map(|d| d.to_string()),

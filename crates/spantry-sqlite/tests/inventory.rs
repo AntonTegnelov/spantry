@@ -317,7 +317,10 @@ fn eating_nothing_is_refused_and_leaves_the_item_unopened() {
     let (inventory, _) = inventory();
     let added = inventory.add(milk()).unwrap();
 
-    let result = inventory.consume(added.item.id, Some(Quantity::new(Dimension::Volume, 0)));
+    let result = inventory.consume(
+        added.item.id,
+        Some(Quantity::from_thousandths(Dimension::Volume, 0)),
+    );
 
     assert!(matches!(result, Err(InventoryError::NothingTaken(_))));
     assert_eq!(inventory.list().unwrap(), vec![added]);
