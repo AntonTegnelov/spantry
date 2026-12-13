@@ -11,3 +11,9 @@ path = "src/main.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+clap = { version = "4.6", features = ["derive", "env"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+spantry-domain = { path = "../spantry-domain" }
+spantry-sqlite = { path = "../spantry-sqlite" }
