@@ -1,0 +1,441 @@
+//! The food in the home: what there is, how much, where, and when it expires.
+
+use std::fmt;
+
+use chrono::NaiveDate;
+
+use crate::expiry::{ExpiryError, Location, StorageFacts, expires_on};
+use crate::quantity::{Quantity, QuantityError};
+
+/// The current date, as the household sees it.
+pub trait Clock {
+    fn today(&self) -> NaiveDate;
+}
+
+/// A product name, trimmed and lower-cased so "Mjölk" and "mjölk " match.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ProductName(String);
+
+/// A category name, trimmed and lower-cased. Categories are the rows of the shelf-life table.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Category(String);
+
+/// A name that is empty after trimming.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a name cannot be empty")]
+pub struct EmptyName;
+
+fn normalise(text: &str) -> Result<String, EmptyName> {
+    let name = text.trim().to_lowercase();
+    if name.is_empty() {
+        Err(EmptyName)
+    } else {
+        Ok(name)
+    }
+}
+
+impl ProductName {
+    /// # Errors
+    /// [`EmptyName`] when `text` is blank.
+    pub fn new(text: &str) -> Result<Self, EmptyName> {
+        normalise(text).map(ProductName)
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Category {
+    /// # Errors
+    /// [`EmptyName`] when `text` is blank.
+    pub fn new(text: &str) -> Result<Self, EmptyName> {
+        normalise(text).map(Category)
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ProductName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl fmt::Display for Category {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Identifies a stored item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ItemId(pub i64);
+
+impl fmt::Display for ItemId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// An item as it is about to be stored, before it has an id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewItem {
+    pub product: ProductName,
+    pub category: Category,
+    pub quantity: Quantity,
+    pub facts: StorageFacts,
+}
+
+/// One stored lot of a product: a pack of milk, a bag of frozen peas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub id: ItemId,
+    pub product: ProductName,
+    pub category: Category,
+    pub quantity: Quantity,
+    pub facts: StorageFacts,
+}
+
+/// An item together with its derived expiry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemView {
+    pub item: Item,
+    pub expires_on: NaiveDate,
+    /// Days from today until `expires_on`; negative once expired.
+    pub days_left: i64,
+}
+
+/// How many days a category keeps in one location and opened state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShelfLife {
+    pub category: Category,
+    pub location: Location,
+    pub opened: bool,
+    pub days: u32,
+}
+
+/// A failure inside a [`Store`] implementation.
+#[derive(Debug, thiserror::Error)]
+#[error("storage failed: {0}")]
+pub struct StoreError(#[from] pub Box<dyn std::error::Error + Send + Sync>);
+
+/// Where products, items and the shelf-life table are kept.
+pub trait Store {
+    /// The category a product was first stored under, if it has been stored before.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the store cannot be read.
+    fn product_category(&self, product: &ProductName) -> Result<Option<Category>, StoreError>;
+
+    /// Records that `product` belongs to `category`.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the store cannot be written.
+    fn save_product(&self, product: &ProductName, category: &Category) -> Result<(), StoreError>;
+
+    /// The shelf-life table, ordered by category, location and opened state.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the store cannot be read.
+    fn shelf_lives(&self) -> Result<Vec<ShelfLife>, StoreError>;
+
+    /// Adds or replaces one row of the shelf-life table.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the store cannot be written.
+    fn set_shelf_life(&self, shelf_life: &ShelfLife) -> Result<(), StoreError>;
+
+    /// Stores a new item and returns its id.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the store cannot be written.
+    fn insert_item(&self, item: &NewItem) -> Result<ItemId, StoreError>;
+
+    /// # Errors
+    /// [`StoreError`] when the store cannot be read.
+    fn item(&self, id: ItemId) -> Result<Option<Item>, StoreError>;
+
+    /// # Errors
+    /// [`StoreError`] when the store cannot be read.
+    fn items(&self) -> Result<Vec<Item>, StoreError>;
+
+    /// Replaces the stored item with the same id.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the store cannot be written.
+    fn update_item(&self, item: &Item) -> Result<(), StoreError>;
+
+    /// # Errors
+    /// [`StoreError`] when the store cannot be written.
+    fn remove_item(&self, id: ItemId) -> Result<(), StoreError>;
+}
+
+/// Why an inventory operation was refused.
+#[derive(Debug, thiserror::Error)]
+pub enum InventoryError {
+    #[error("{0} has not been stored before; give its category")]
+    CategoryNeeded(ProductName),
+    #[error("unknown category {category}; known categories are: {known}")]
+    UnknownCategory { category: Category, known: String },
+    #[error(
+        "no shelf life for {category} in the {location} when {}; add one with `spantry shelf-life set`",
+        if *.opened { "opened" } else { "unopened" }
+    )]
+    MissingShelfLife {
+        category: Category,
+        location: Location,
+        opened: bool,
+    },
+    #[error("no item with id {0}")]
+    ItemNotFound(ItemId),
+    #[error("item {0} is already opened")]
+    AlreadyOpened(ItemId),
+    #[error("item {0} is already in the {1}")]
+    AlreadyThere(ItemId, Location),
+    #[error(transparent)]
+    Quantity(#[from] QuantityError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// What is left after eating or using an item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Consumed {
+    /// Some is left; the item is now opened.
+    Remaining(ItemView),
+    /// Nothing is left and the item is gone.
+    Finished(Item),
+}
+
+/// A request to store a new item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddItem {
+    pub product: ProductName,
+    /// Needed the first time a product is stored; afterwards it may be left out.
+    pub category: Option<Category>,
+    pub quantity: Quantity,
+    pub location: Location,
+    pub printed_best_before: Option<NaiveDate>,
+}
+
+/// The inventory operations every surface drives.
+pub struct Inventory<S, C> {
+    store: S,
+    clock: C,
+}
+
+impl<S: Store, C: Clock> Inventory<S, C> {
+    pub fn new(store: S, clock: C) -> Self {
+        Inventory { store, clock }
+    }
+
+    /// Stores a new item and returns it with its expiry.
+    ///
+    /// # Errors
+    /// [`InventoryError::CategoryNeeded`] for a new product without a category,
+    /// [`InventoryError::UnknownCategory`] for a category missing from the
+    /// shelf-life table, and [`InventoryError::MissingShelfLife`] when the
+    /// table has no row the expiry rule needs.
+    pub fn add(&self, request: AddItem) -> Result<ItemView, InventoryError> {
+        let shelf_lives = self.store.shelf_lives()?;
+        let known_category = self.store.product_category(&request.product)?;
+        let category = match (request.category, known_category) {
+            (Some(category), _) => category,
+            (None, Some(known)) => known,
+            (None, None) => return Err(InventoryError::CategoryNeeded(request.product)),
+        };
+        if !shelf_lives.iter().any(|row| row.category == category) {
+            return Err(unknown_category(category, &shelf_lives));
+        }
+        let new_item = NewItem {
+            product: request.product,
+            category,
+            quantity: request.quantity,
+            facts: StorageFacts {
+                location: request.location,
+                printed_best_before: request.printed_best_before,
+                opened_on: None,
+                stored_on: self.clock.today(),
+            },
+        };
+        let (expires, days_left) =
+            self.expiry(&new_item.category, &new_item.facts, &shelf_lives)?;
+
+        self.store
+            .save_product(&new_item.product, &new_item.category)?;
+        let id = self.store.insert_item(&new_item)?;
+        let item = Item {
+            id,
+            product: new_item.product,
+            category: new_item.category,
+            quantity: new_item.quantity,
+            facts: new_item.facts,
+        };
+        Ok(ItemView {
+            item,
+            expires_on: expires,
+            days_left,
+        })
+    }
+
+    /// Every stored item, soonest expiry first.
+    ///
+    /// # Errors
+    /// [`InventoryError::MissingShelfLife`] if a stored item no longer has the
+    /// shelf-life row its expiry needs, or a store failure.
+    pub fn list(&self) -> Result<Vec<ItemView>, InventoryError> {
+        let shelf_lives = self.store.shelf_lives()?;
+        let mut views = self
+            .store
+            .items()?
+            .into_iter()
+            .map(|item| self.view(item, &shelf_lives))
+            .collect::<Result<Vec<_>, _>>()?;
+        views.sort_by_key(|view| (view.expires_on, view.item.id));
+        Ok(views)
+    }
+
+    /// Marks an item as opened today.
+    ///
+    /// # Errors
+    /// [`InventoryError::AlreadyOpened`], [`InventoryError::ItemNotFound`], or a
+    /// missing shelf life for the opened state.
+    pub fn open(&self, id: ItemId) -> Result<ItemView, InventoryError> {
+        let mut item = self.find(id)?;
+        if item.facts.is_opened() {
+            return Err(InventoryError::AlreadyOpened(id));
+        }
+        item.facts.opened_on = Some(self.clock.today());
+        self.save(item)
+    }
+
+    /// Moves an item to another location, counting its storage from today.
+    ///
+    /// # Errors
+    /// [`InventoryError::AlreadyThere`], [`InventoryError::ItemNotFound`], or a
+    /// missing shelf life in the new location.
+    pub fn move_to(&self, id: ItemId, location: Location) -> Result<ItemView, InventoryError> {
+        let mut item = self.find(id)?;
+        if item.facts.location == location {
+            return Err(InventoryError::AlreadyThere(id, location));
+        }
+        item.facts.location = location;
+        item.facts.stored_on = self.clock.today();
+        self.save(item)
+    }
+
+    /// Takes `quantity` of an item, or all of it when `quantity` is `None`.
+    /// Taking part of an unopened item opens it.
+    ///
+    /// # Errors
+    /// [`InventoryError::Quantity`] when `quantity` is in another dimension or
+    /// more than is left, [`InventoryError::ItemNotFound`], or a missing shelf
+    /// life for the opened state.
+    pub fn consume(
+        &self,
+        id: ItemId,
+        quantity: Option<Quantity>,
+    ) -> Result<Consumed, InventoryError> {
+        let mut item = self.find(id)?;
+        let remaining = match quantity {
+            Some(taken) => item.quantity.checked_sub(taken)?,
+            None => Quantity::new(item.quantity.dimension(), 0),
+        };
+        if remaining.is_zero() {
+            self.store.remove_item(id)?;
+            return Ok(Consumed::Finished(item));
+        }
+        item.quantity = remaining;
+        if !item.facts.is_opened() {
+            item.facts.opened_on = Some(self.clock.today());
+        }
+        self.save(item).map(Consumed::Remaining)
+    }
+
+    /// Throws an item away.
+    ///
+    /// # Errors
+    /// [`InventoryError::ItemNotFound`] or a store failure.
+    pub fn discard(&self, id: ItemId) -> Result<Item, InventoryError> {
+        let item = self.find(id)?;
+        self.store.remove_item(id)?;
+        Ok(item)
+    }
+
+    /// The shelf-life table.
+    ///
+    /// # Errors
+    /// A store failure.
+    pub fn shelf_lives(&self) -> Result<Vec<ShelfLife>, InventoryError> {
+        Ok(self.store.shelf_lives()?)
+    }
+
+    /// Adds or replaces a row of the shelf-life table. A new category comes
+    /// into being with its first row.
+    ///
+    /// # Errors
+    /// A store failure.
+    pub fn set_shelf_life(&self, shelf_life: &ShelfLife) -> Result<(), InventoryError> {
+        Ok(self.store.set_shelf_life(shelf_life)?)
+    }
+
+    fn find(&self, id: ItemId) -> Result<Item, InventoryError> {
+        self.store.item(id)?.ok_or(InventoryError::ItemNotFound(id))
+    }
+
+    /// Checks the changed item still has an expiry, then stores it.
+    fn save(&self, item: Item) -> Result<ItemView, InventoryError> {
+        let view = self.view(item, &self.store.shelf_lives()?)?;
+        self.store.update_item(&view.item)?;
+        Ok(view)
+    }
+
+    fn view(&self, item: Item, shelf_lives: &[ShelfLife]) -> Result<ItemView, InventoryError> {
+        let (expires, days_left) = self.expiry(&item.category, &item.facts, shelf_lives)?;
+        Ok(ItemView {
+            item,
+            expires_on: expires,
+            days_left,
+        })
+    }
+
+    fn expiry(
+        &self,
+        category: &Category,
+        facts: &StorageFacts,
+        shelf_lives: &[ShelfLife],
+    ) -> Result<(NaiveDate, i64), InventoryError> {
+        let opened = facts.is_opened();
+        let days = shelf_lives
+            .iter()
+            .find(|row| {
+                &row.category == category && row.location == facts.location && row.opened == opened
+            })
+            .map(|row| row.days);
+        let expires = expires_on(facts, days).map_err(|ExpiryError::MissingShelfLife| {
+            InventoryError::MissingShelfLife {
+                category: category.clone(),
+                location: facts.location,
+                opened,
+            }
+        })?;
+        Ok((expires, (expires - self.clock.today()).num_days()))
+    }
+}
+
+fn unknown_category(category: Category, shelf_lives: &[ShelfLife]) -> InventoryError {
+    let mut known: Vec<&str> = shelf_lives
+        .iter()
+        .map(|row| row.category.as_str())
+        .collect();
+    known.dedup();
+    InventoryError::UnknownCategory {
+        category,
+        known: known.join(", "),
+    }
+}
