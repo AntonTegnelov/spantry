@@ -30,6 +30,18 @@ pub struct EatItem {
 }
 
 #[derive(Deserialize)]
+pub struct EatProduct {
+    /// How much was eaten; one portion when absent.
+    pub quantity: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct TakeOut {
+    /// Where it was taken from; anywhere when absent.
+    pub from: Option<String>,
+}
+
+#[derive(Deserialize)]
 pub struct SetShelfLife {
     pub category: String,
     pub location: String,

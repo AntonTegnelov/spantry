@@ -259,3 +259,52 @@ async fn refusals_do_not_tell_api_clients_to_run_cli_commands() {
         );
     }
 }
+
+#[tokio::test]
+async fn speech_can_eat_a_portion_and_take_out_an_item_by_name() {
+    let api = api();
+    call(
+        &api,
+        Method::POST,
+        "/items",
+        Some(json!({"product": "chili", "quantity": "2 st", "category": "cooked"})),
+    )
+    .await;
+    call(
+        &api,
+        Method::POST,
+        "/items",
+        Some(json!({"product": "smör", "quantity": "500 g", "category": "dairy"})),
+    )
+    .await;
+
+    let (_, left) = call(&api, Method::POST, "/products/chili/eat", Some(json!({}))).await;
+    let (_, took) = call(
+        &api,
+        Method::POST,
+        "/products/smör/take-out",
+        Some(json!({"from": "fridge"})),
+    )
+    .await;
+    let (none, _) = call(
+        &api,
+        Method::POST,
+        "/products/smör/take-out",
+        Some(json!({})),
+    )
+    .await;
+    let (short, _) = call(
+        &api,
+        Method::POST,
+        "/products/chili/eat",
+        Some(json!({"quantity": "5 st"})),
+    )
+    .await;
+
+    assert_eq!(left[0]["quantity"], "1 st");
+    assert_eq!(took["quantity"], "500 g");
+    assert_eq!(
+        (none, short),
+        (StatusCode::NOT_FOUND, StatusCode::BAD_REQUEST)
+    );
+}

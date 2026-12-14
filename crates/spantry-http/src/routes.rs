@@ -38,6 +38,8 @@ pub fn routes<S: Backend, C: Clock + Send + Sync + 'static>(app: Arc<App<S, C>>)
         .route("/items/{id}/open", post(open_item))
         .route("/items/{id}/move", post(move_item))
         .route("/items/{id}/eat", post(eat_item))
+        .route("/products/{name}/eat", post(eat_product))
+        .route("/products/{name}/take-out", post(take_out))
         .route("/shelf-lives", get(list_shelf_lives).put(set_shelf_life))
         .route("/conversions", get(list_conversions).put(set_conversion))
         .route("/recipes", get(list_recipes).post(add_recipe))
@@ -119,6 +121,38 @@ async fn discard_item<S: Backend, C: Clock>(
 ) -> Reply<json::RemovedItem> {
     let store = app.store();
     let item = Inventory::new(&*store, &app.clock).discard(ItemId(id))?;
+    Ok(Json((&item).into()))
+}
+
+async fn eat_product<S: Backend, C: Clock>(
+    State(app): Shared<S, C>,
+    Segment(name): Segment<String>,
+    Body(request): Body<json::EatProduct>,
+) -> Reply<Vec<json::ItemJson>> {
+    let product = ProductName::new(&name)?;
+    let quantity = request
+        .quantity
+        .as_deref()
+        .map(str::parse::<Quantity>)
+        .transpose()?;
+    let store = app.store();
+    let left = Inventory::new(&*store, &app.clock).eat_product(&product, quantity)?;
+    Ok(Json(left.iter().map(json::ItemJson::from).collect()))
+}
+
+async fn take_out<S: Backend, C: Clock>(
+    State(app): Shared<S, C>,
+    Segment(name): Segment<String>,
+    Body(request): Body<json::TakeOut>,
+) -> Reply<json::RemovedItem> {
+    let product = ProductName::new(&name)?;
+    let from = request
+        .from
+        .as_deref()
+        .map(str::parse::<Location>)
+        .transpose()?;
+    let store = app.store();
+    let item = Inventory::new(&*store, &app.clock).take_out(&product, from)?;
     Ok(Json((&item).into()))
 }
 

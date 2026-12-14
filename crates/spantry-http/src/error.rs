@@ -66,7 +66,9 @@ impl From<InventoryError> for ApiError {
     fn from(error: InventoryError) -> Self {
         match error {
             InventoryError::Store(store) => ApiError::store(&store),
-            InventoryError::ItemNotFound(_) => ApiError::not_found(&error),
+            InventoryError::ItemNotFound(_) | InventoryError::NoneStored { .. } => {
+                ApiError::not_found(&error)
+            }
             other => ApiError::bad_request(&other),
         }
     }

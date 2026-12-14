@@ -1,5 +1,7 @@
 //! Commands for the food in store: items, shelf lives and conversions.
 
+use std::fmt::Write;
+
 use chrono::NaiveDate;
 use clap::{Subcommand, ValueEnum};
 use spantry_domain::conversion::Conversion;
@@ -41,6 +43,19 @@ pub enum InventoryCommand {
     Eat { id: i64, quantity: Option<Quantity> },
     /// Throw an item away.
     Discard { id: i64 },
+    /// Eat or use some of a product, one portion when no quantity is given,
+    /// soonest expiry first.
+    Ate {
+        product: String,
+        quantity: Option<Quantity>,
+    },
+    /// Take the soonest-expiring whole item of a product out of storage.
+    TookOut {
+        product: String,
+        /// Where it was taken from.
+        #[arg(long)]
+        from: Option<Location>,
+    },
     /// Show or change how long each category keeps.
     #[command(subcommand)]
     ShelfLife(ShelfLifeCommand),
@@ -118,6 +133,28 @@ pub fn execute<S: Store, C: Clock>(
         },
         InventoryCommand::Discard { id } => {
             format!("Discarded {}\n", name(&inventory.discard(ItemId(id))?))
+        }
+        InventoryCommand::Ate { product, quantity } => {
+            let product = ProductName::new(&product)?;
+            let left = inventory.eat_product(&product, quantity)?;
+            if left.is_empty() {
+                format!("No {product} left\n")
+            } else {
+                let mut output = String::new();
+                for view in &left {
+                    writeln!(output, "Left: {}", describe(view))
+                        .expect("writing to a String cannot fail");
+                }
+                output
+            }
+        }
+        InventoryCommand::TookOut { product, from } => {
+            let item = inventory.take_out(&ProductName::new(&product)?, from)?;
+            format!(
+                "Took out {} from the {}\n",
+                name(&item),
+                item.facts.location
+            )
         }
         InventoryCommand::ShelfLife(ShelfLifeCommand::List) => {
             render_shelf_lives(&inventory.shelf_lives()?)
