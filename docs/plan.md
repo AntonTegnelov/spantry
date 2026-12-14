@@ -93,7 +93,7 @@ Receipt photos through a vision model (works for every store, including paper IC
 
 ### 7. Athenus integration
 
-Read meal demand from the calendar (workdays, evenings away, guests) instead of entering it by hand, and write cooking sessions back as events. Dinner parties: a menu in Spantry linked to the Athenus event, so opening the event shows the plan. Needs the Athenus API contract agreed first, in both repositories.
+Read meal demand from the calendar (workdays, evenings away, guests) instead of entering it by hand, and write cooking sessions back as events. Dinner parties: a menu in Spantry linked to the Athenus event, so opening the event shows the plan. Needs the Athenus API contract agreed first, in both repositories; [athenus-contract.md](athenus-contract.md) is the Spantry side's proposal.
 
 ### 8. Speech and sensors
 
