@@ -1,5 +1,6 @@
 //! The `spantry` command-line interface.
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -45,6 +46,13 @@ enum Command {
     Plan(kitchen::PlanCommand),
     /// What to buy so the current plan can be cooked.
     Shop,
+    /// Serve the same capabilities as a JSON API over HTTP.
+    Serve {
+        /// The address to listen on. Use 0.0.0.0:7878 to accept connections
+        /// from other machines; the API has no authentication of its own.
+        #[arg(long, default_value = "127.0.0.1:7878")]
+        listen: SocketAddr,
+    },
 }
 
 struct SystemClock;
@@ -100,12 +108,27 @@ fn run(cli: Cli) -> Result<String, Failure> {
         ),
         Command::Cook(args) => kitchen::execute_cook(&Kitchen::new(&store, SystemClock), &args),
         Command::Shop => kitchen::execute_shop(&Kitchen::new(&store, SystemClock)),
+        Command::Serve { listen } => serve(listen, store),
         Command::Plan(command) => kitchen::execute_plan(
             &Kitchen::new(&store, SystemClock),
             SystemClock.today(),
             &command,
         ),
     }
+}
+
+fn serve(listen: SocketAddr, store: SqliteStore) -> Result<String, Failure> {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .init();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind(listen).await?;
+        spantry_http::serve(listener, store, SystemClock).await
+    })?;
+    Ok(String::new())
 }
 
 fn default_database() -> Result<PathBuf, Failure> {

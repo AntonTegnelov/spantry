@@ -1,0 +1,24 @@
+[package]
+name = "spantry-http"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "macros", "query", "tokio"] }
+chrono = { version = "0.4", default-features = false, features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+spantry-domain = { path = "../spantry-domain" }
+tokio = { version = "1.54", features = ["macros", "net", "signal"] }
+tracing = "0.1"
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+serde_json = "1.0.157"
+spantry-sqlite = { path = "../spantry-sqlite" }
+tokio = { version = "1.54", features = ["macros", "net", "rt", "signal"] }
+tower = { version = "0.5.3", default-features = false, features = ["util"] }

@@ -1,0 +1,342 @@
+//! The JSON shapes of requests and responses.
+
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+use spantry_domain::conversion::Conversion;
+use spantry_domain::inventory::{Consumed, Item, ItemView, ProductName, ShelfLife};
+use spantry_domain::kitchen::{
+    Cooked, MissingReason, Plan, PlannedCooking, ShoppingEntry, ShoppingList,
+};
+use spantry_domain::recipe::{Recipe, RecipeName};
+
+#[derive(Deserialize)]
+pub struct AddItem {
+    pub product: String,
+    pub quantity: String,
+    pub category: Option<String>,
+    pub location: Option<String>,
+    pub best_before: Option<NaiveDate>,
+}
+
+#[derive(Deserialize)]
+pub struct MoveItem {
+    pub location: String,
+}
+
+#[derive(Deserialize)]
+pub struct EatItem {
+    /// How much was eaten; all of it when absent.
+    pub quantity: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct SetShelfLife {
+    pub category: String,
+    pub location: String,
+    pub opened: bool,
+    pub days: u32,
+}
+
+#[derive(Deserialize)]
+pub struct SetConversion {
+    pub product: String,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Deserialize)]
+pub struct AddRecipe {
+    pub name: String,
+    pub portions: u32,
+    pub tags: Vec<String>,
+    /// Each as the CLI takes it, such as "500 g köttfärs".
+    pub ingredients: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct RecipeFilter {
+    pub tag: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Cook {
+    pub recipe: String,
+    pub batches: Option<u32>,
+    pub freeze: Option<u32>,
+}
+
+#[derive(Deserialize)]
+pub struct NewPlan {
+    pub portions: u32,
+    pub days: Option<u32>,
+    pub start: Option<NaiveDate>,
+}
+
+#[derive(Serialize)]
+pub struct ItemJson {
+    pub id: i64,
+    pub product: String,
+    pub category: String,
+    pub quantity: String,
+    pub location: String,
+    pub opened_on: Option<NaiveDate>,
+    pub stored_on: NaiveDate,
+    pub best_before: Option<NaiveDate>,
+    pub expires_on: NaiveDate,
+    pub days_left: i64,
+}
+
+impl From<&ItemView> for ItemJson {
+    fn from(view: &ItemView) -> Self {
+        let item = &view.item;
+        ItemJson {
+            id: item.id.0,
+            product: item.product.to_string(),
+            category: item.category.to_string(),
+            quantity: item.quantity.to_string(),
+            location: item.facts.location.to_string(),
+            opened_on: item.facts.opened_on,
+            stored_on: item.facts.stored_on,
+            best_before: item.facts.printed_best_before,
+            expires_on: view.expires_on,
+            days_left: view.days_left,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct RemovedItem {
+    pub id: i64,
+    pub product: String,
+    pub quantity: String,
+}
+
+impl From<&Item> for RemovedItem {
+    fn from(item: &Item) -> Self {
+        RemovedItem {
+            id: item.id.0,
+            product: item.product.to_string(),
+            quantity: item.quantity.to_string(),
+        }
+    }
+}
+
+/// What is left after eating: the item, or nothing when it was finished.
+#[derive(Serialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum Eaten {
+    Remaining { item: ItemJson },
+    Finished { item: RemovedItem },
+}
+
+impl From<&Consumed> for Eaten {
+    fn from(consumed: &Consumed) -> Self {
+        match consumed {
+            Consumed::Remaining(view) => Eaten::Remaining { item: view.into() },
+            Consumed::Finished(item) => Eaten::Finished { item: item.into() },
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ShelfLifeJson {
+    pub category: String,
+    pub location: String,
+    pub opened: bool,
+    pub days: u32,
+}
+
+impl From<&ShelfLife> for ShelfLifeJson {
+    fn from(row: &ShelfLife) -> Self {
+        ShelfLifeJson {
+            category: row.category.to_string(),
+            location: row.location.to_string(),
+            opened: row.opened,
+            days: row.days,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ConversionJson {
+    pub product: String,
+    pub from: String,
+    pub to: String,
+}
+
+impl From<&(ProductName, Conversion)> for ConversionJson {
+    fn from((product, conversion): &(ProductName, Conversion)) -> Self {
+        ConversionJson {
+            product: product.to_string(),
+            from: conversion.from().to_string(),
+            to: conversion.to().to_string(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct IngredientJson {
+    pub product: String,
+    pub quantity: String,
+}
+
+#[derive(Serialize)]
+pub struct RecipeJson {
+    pub name: String,
+    pub portions: u32,
+    pub tags: Vec<&'static str>,
+    pub ingredients: Vec<IngredientJson>,
+}
+
+impl From<&Recipe> for RecipeJson {
+    fn from(recipe: &Recipe) -> Self {
+        RecipeJson {
+            name: recipe.name().to_string(),
+            portions: recipe.portions(),
+            tags: recipe.tags().iter().map(|tag| tag.name()).collect(),
+            ingredients: recipe
+                .ingredients()
+                .iter()
+                .map(|ingredient| IngredientJson {
+                    product: ingredient.product.to_string(),
+                    quantity: ingredient.quantity.to_string(),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct RotationDish {
+    pub name: String,
+    pub last_cooked: Option<NaiveDate>,
+}
+
+impl From<&(RecipeName, Option<NaiveDate>)> for RotationDish {
+    fn from((name, last_cooked): &(RecipeName, Option<NaiveDate>)) -> Self {
+        RotationDish {
+            name: name.to_string(),
+            last_cooked: *last_cooked,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct MissingJson {
+    pub product: String,
+    pub quantity: String,
+    pub reason: &'static str,
+}
+
+#[derive(Serialize)]
+pub struct CookedJson {
+    pub recipe: String,
+    pub cooked_on: NaiveDate,
+    pub batches: u32,
+    pub portions: u32,
+    pub stored: Vec<ItemJson>,
+    /// Ingredients that could not be taken from stock.
+    pub missing: Vec<MissingJson>,
+}
+
+impl From<&Cooked> for CookedJson {
+    fn from(cooked: &Cooked) -> Self {
+        CookedJson {
+            recipe: cooked.session.recipe.to_string(),
+            cooked_on: cooked.session.cooked_on,
+            batches: cooked.session.batches,
+            portions: cooked.session.portions,
+            stored: cooked.stored.iter().map(ItemJson::from).collect(),
+            missing: cooked
+                .missing
+                .iter()
+                .map(|missing| MissingJson {
+                    product: missing.product.to_string(),
+                    quantity: missing.quantity.to_string(),
+                    reason: match missing.reason {
+                        MissingReason::NotInStock => "not_in_stock",
+                        MissingReason::NoConversion => "no_conversion",
+                    },
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct PlannedJson {
+    pub recipe: String,
+    pub cook_on: NaiveDate,
+    pub batches: u32,
+    pub portions: u32,
+    pub freeze: u32,
+    pub batches_cooked: u32,
+    pub done: bool,
+}
+
+impl From<&PlannedCooking> for PlannedJson {
+    fn from(planned: &PlannedCooking) -> Self {
+        PlannedJson {
+            recipe: planned.recipe.to_string(),
+            cook_on: planned.cook_on,
+            batches: planned.batches,
+            portions: planned.portions,
+            freeze: planned.freeze,
+            batches_cooked: planned.batches_cooked,
+            done: planned.is_done(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct PlanJson {
+    pub start: NaiveDate,
+    pub days: u32,
+    pub portions: u32,
+    pub from_stock: u32,
+    pub cooking: Vec<PlannedJson>,
+}
+
+impl From<&Plan> for PlanJson {
+    fn from(plan: &Plan) -> Self {
+        PlanJson {
+            start: plan.demand.start,
+            days: plan.demand.days,
+            portions: plan.demand.portions,
+            from_stock: plan.from_stock,
+            cooking: plan.cooking.iter().map(PlannedJson::from).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ShoppingEntryJson {
+    pub product: String,
+    pub quantity: String,
+    pub category: Option<String>,
+    pub held_in_another_unit: bool,
+}
+
+impl From<&ShoppingEntry> for ShoppingEntryJson {
+    fn from(entry: &ShoppingEntry) -> Self {
+        ShoppingEntryJson {
+            product: entry.product.to_string(),
+            quantity: entry.quantity.to_string(),
+            category: entry.category.as_ref().map(ToString::to_string),
+            held_in_another_unit: entry.held_in_another_unit,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ShoppingListJson {
+    pub entries: Vec<ShoppingEntryJson>,
+}
+
+impl From<&ShoppingList> for ShoppingListJson {
+    fn from(list: &ShoppingList) -> Self {
+        ShoppingListJson {
+            entries: list.entries.iter().map(ShoppingEntryJson::from).collect(),
+        }
+    }
+}
