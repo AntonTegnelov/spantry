@@ -1,6 +1,8 @@
 //! How refusals and failures become HTTP responses.
 
 use axum::Json;
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{FromRequest, FromRequestParts};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
@@ -20,7 +22,7 @@ pub struct ApiError {
 }
 
 #[derive(Serialize)]
-struct Body {
+struct ErrorBody {
     error: String,
 }
 
@@ -52,7 +54,7 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (
             self.status,
-            Json(Body {
+            Json(ErrorBody {
                 error: self.message,
             }),
         )
@@ -89,6 +91,42 @@ impl From<KitchenError> for ApiError {
             KitchenError::NoPlan => ApiError::not_found(&error),
             other => ApiError::bad_request(&other),
         }
+    }
+}
+
+/// A JSON request body; one that cannot be read is a 400 in the API's error
+/// shape.
+#[derive(FromRequest)]
+#[from_request(via(axum::Json), rejection(ApiError))]
+pub struct Body<T>(pub T);
+
+/// Path parameters; ones that cannot be read are a 400 in the API's error
+/// shape.
+#[derive(FromRequestParts)]
+#[from_request(via(axum::extract::Path), rejection(ApiError))]
+pub struct Segment<T>(pub T);
+
+/// Query parameters; ones that cannot be read are a 400 in the API's error
+/// shape.
+#[derive(FromRequestParts)]
+#[from_request(via(axum::extract::Query), rejection(ApiError))]
+pub struct Params<T>(pub T);
+
+impl From<JsonRejection> for ApiError {
+    fn from(rejection: JsonRejection) -> Self {
+        ApiError::bad_request(&rejection.body_text())
+    }
+}
+
+impl From<PathRejection> for ApiError {
+    fn from(rejection: PathRejection) -> Self {
+        ApiError::bad_request(&rejection.body_text())
+    }
+}
+
+impl From<QueryRejection> for ApiError {
+    fn from(rejection: QueryRejection) -> Self {
+        ApiError::bad_request(&rejection.body_text())
     }
 }
 

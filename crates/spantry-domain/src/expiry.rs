@@ -9,9 +9,10 @@ use std::str::FromStr;
 
 use chrono::{Days, NaiveDate};
 
-/// Where food is kept.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// Where food is kept; the fridge when nothing else is said.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Location {
+    #[default]
     Fridge,
     Freezer,
     Pantry,

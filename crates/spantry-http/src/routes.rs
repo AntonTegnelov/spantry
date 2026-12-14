@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, MutexGuard};
 
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -12,10 +12,11 @@ use spantry_domain::expiry::Location;
 use spantry_domain::inventory::{
     AddItem, Category, Clock, Inventory, ItemId, ProductName, ShelfLife,
 };
-use spantry_domain::kitchen::{CookRequest, Demand, Kitchen};
+use spantry_domain::kitchen::{CookRequest, DEFAULT_PLAN_DAYS, Demand, Kitchen};
 use spantry_domain::quantity::Quantity;
 use spantry_domain::recipe::{Cookbook, Ingredient, Recipe, RecipeName, Tag};
 
+use crate::error::{Body, Params, Segment};
 use crate::json;
 use crate::{ApiError, App, Backend};
 
@@ -60,7 +61,7 @@ async fn list_items<S: Backend, C: Clock>(State(app): Shared<S, C>) -> Reply<Vec
 
 async fn add_item<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Json(request): Json<json::AddItem>,
+    Body(request): Body<json::AddItem>,
 ) -> Result<(StatusCode, Json<json::ItemJson>), ApiError> {
     let add = AddItem {
         product: ProductName::new(&request.product)?,
@@ -68,7 +69,7 @@ async fn add_item<S: Backend, C: Clock>(
         quantity: request.quantity.parse::<Quantity>()?,
         location: match request.location {
             Some(text) => text.parse::<Location>()?,
-            None => Location::Fridge,
+            None => Location::default(),
         },
         printed_best_before: request.best_before,
     };
@@ -79,7 +80,7 @@ async fn add_item<S: Backend, C: Clock>(
 
 async fn open_item<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Path(id): Path<i64>,
+    Segment(id): Segment<i64>,
 ) -> Reply<json::ItemJson> {
     let store = app.store();
     let view = Inventory::new(&*store, &app.clock).open(ItemId(id))?;
@@ -88,8 +89,8 @@ async fn open_item<S: Backend, C: Clock>(
 
 async fn move_item<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Path(id): Path<i64>,
-    Json(request): Json<json::MoveItem>,
+    Segment(id): Segment<i64>,
+    Body(request): Body<json::MoveItem>,
 ) -> Reply<json::ItemJson> {
     let location: Location = request.location.parse()?;
     let store = app.store();
@@ -99,8 +100,8 @@ async fn move_item<S: Backend, C: Clock>(
 
 async fn eat_item<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Path(id): Path<i64>,
-    Json(request): Json<json::EatItem>,
+    Segment(id): Segment<i64>,
+    Body(request): Body<json::EatItem>,
 ) -> Reply<json::Eaten> {
     let quantity = request
         .quantity
@@ -114,7 +115,7 @@ async fn eat_item<S: Backend, C: Clock>(
 
 async fn discard_item<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Path(id): Path<i64>,
+    Segment(id): Segment<i64>,
 ) -> Reply<json::RemovedItem> {
     let store = app.store();
     let item = Inventory::new(&*store, &app.clock).discard(ItemId(id))?;
@@ -131,7 +132,7 @@ async fn list_shelf_lives<S: Backend, C: Clock>(
 
 async fn set_shelf_life<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Json(request): Json<json::SetShelfLife>,
+    Body(request): Body<json::SetShelfLife>,
 ) -> Reply<json::ShelfLifeJson> {
     let shelf_life = ShelfLife {
         category: Category::new(&request.category)?,
@@ -154,7 +155,7 @@ async fn list_conversions<S: Backend, C: Clock>(
 
 async fn set_conversion<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Json(request): Json<json::SetConversion>,
+    Body(request): Body<json::SetConversion>,
 ) -> Reply<json::ConversionJson> {
     let product = ProductName::new(&request.product)?;
     let conversion = Conversion::new(request.from.parse()?, request.to.parse()?)?;
@@ -165,7 +166,7 @@ async fn set_conversion<S: Backend, C: Clock>(
 
 async fn list_recipes<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Query(filter): Query<json::RecipeFilter>,
+    Params(filter): Params<json::RecipeFilter>,
 ) -> Reply<Vec<json::RecipeJson>> {
     let tag = filter.tag.as_deref().map(str::parse::<Tag>).transpose()?;
     let store = app.store();
@@ -175,7 +176,7 @@ async fn list_recipes<S: Backend, C: Clock>(
 
 async fn add_recipe<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Json(request): Json<json::AddRecipe>,
+    Body(request): Body<json::AddRecipe>,
 ) -> Result<(StatusCode, Json<json::RecipeJson>), ApiError> {
     let tags = request
         .tags
@@ -200,7 +201,7 @@ async fn add_recipe<S: Backend, C: Clock>(
 
 async fn show_recipe<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Path(name): Path<String>,
+    Segment(name): Segment<String>,
 ) -> Reply<json::RecipeJson> {
     let name = RecipeName::new(&name)?;
     let store = app.store();
@@ -210,7 +211,7 @@ async fn show_recipe<S: Backend, C: Clock>(
 
 async fn remove_recipe<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Path(name): Path<String>,
+    Segment(name): Segment<String>,
 ) -> Reply<json::RecipeJson> {
     let name = RecipeName::new(&name)?;
     let store = app.store();
@@ -230,7 +231,7 @@ async fn list_rotation<S: Backend, C: Clock>(
 
 async fn add_to_rotation<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Path(name): Path<String>,
+    Segment(name): Segment<String>,
 ) -> Result<StatusCode, ApiError> {
     let name = RecipeName::new(&name)?;
     let store = app.store();
@@ -240,7 +241,7 @@ async fn add_to_rotation<S: Backend, C: Clock>(
 
 async fn remove_from_rotation<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Path(name): Path<String>,
+    Segment(name): Segment<String>,
 ) -> Result<StatusCode, ApiError> {
     let name = RecipeName::new(&name)?;
     let store = app.store();
@@ -250,7 +251,7 @@ async fn remove_from_rotation<S: Backend, C: Clock>(
 
 async fn cook<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Json(request): Json<json::Cook>,
+    Body(request): Body<json::Cook>,
 ) -> Reply<json::CookedJson> {
     let request = CookRequest {
         recipe: RecipeName::new(&request.recipe)?,
@@ -264,11 +265,11 @@ async fn cook<S: Backend, C: Clock>(
 
 async fn new_plan<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
-    Json(request): Json<json::NewPlan>,
+    Body(request): Body<json::NewPlan>,
 ) -> Reply<json::PlanJson> {
     let demand = Demand {
         start: request.start.unwrap_or_else(|| app.clock.today()),
-        days: request.days.unwrap_or(7),
+        days: request.days.unwrap_or(DEFAULT_PLAN_DAYS),
         portions: request.portions,
     };
     let store = app.store();

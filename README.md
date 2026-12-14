@@ -33,6 +33,6 @@ curl -X POST localhost:7878/items -H 'content-type: application/json' \
 curl localhost:7878/shopping-list
 ```
 
-The routes are listed in `crates/spantry-http/src/routes.rs`.
+The routes are listed in `crates/spantry-http/src/routes.rs`. Eating all of an item is `POST /items/{id}/eat` with the body `{}`.
 
 `spantry --help` lists every command. The database lives in the XDG data directory unless `--db` or `SPANTRY_DB` points elsewhere.

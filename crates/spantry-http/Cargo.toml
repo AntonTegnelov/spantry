@@ -9,11 +9,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "macros", "query", "tokio"] }
 chrono = { version = "0.4", default-features = false, features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
 spantry-domain = { path = "../spantry-domain" }
-tokio = { version = "1.54", features = ["net", "signal"] }
+tokio = { version = "1.54", features = ["macros", "net", "signal"] }
 tracing = "0.1"
 
 [dev-dependencies]

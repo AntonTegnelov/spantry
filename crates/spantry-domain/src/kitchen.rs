@@ -156,6 +156,9 @@ pub struct ShoppingList {
     pub entries: Vec<ShoppingEntry>,
 }
 
+/// How many days a plan covers when nothing else is said.
+pub const DEFAULT_PLAN_DAYS: u32 = 7;
+
 /// Why a cooking or planning request was refused.
 #[derive(Debug, thiserror::Error)]
 pub enum KitchenError {

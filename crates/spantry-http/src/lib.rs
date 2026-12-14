@@ -14,6 +14,7 @@ use axum::Router;
 use spantry_domain::inventory::{Clock, Store};
 use spantry_domain::kitchen::PlanStore;
 use spantry_domain::recipe::RecipeStore;
+use tokio::signal::unix::{SignalKind, signal};
 
 pub use error::ApiError;
 
@@ -23,7 +24,9 @@ pub trait Backend: Store + RecipeStore + PlanStore + Send + 'static {}
 impl<T: Store + RecipeStore + PlanStore + Send + 'static> Backend for T {}
 
 /// The shared state of a running API: one store, used by one request at a
-/// time, and the clock.
+/// time, and the clock. A panic while the store is in use ends the process
+/// (`panic = "abort"` in the workspace manifest), so a poisoned lock or a
+/// half-finished savepoint is never served from.
 struct App<S, C> {
     store: Mutex<S>,
     clock: C,
@@ -43,13 +46,35 @@ pub async fn serve<S: Backend, C: Clock + Send + Sync + 'static>(
         tracing::info!(%address, "serving the Spantry API");
     }
     axum::serve(listener, router(store, clock))
-        .with_graceful_shutdown(async {
-            if let Err(error) = tokio::signal::ctrl_c().await {
-                tracing::error!(%error, "cannot listen for Ctrl-C; stop the process another way");
+        .with_graceful_shutdown(stop_requested())
+        .await
+}
+
+/// Resolves when the process is asked to stop: Ctrl-C, or SIGTERM from a
+/// service manager. A signal that cannot be listened for is logged and
+/// left to its default action.
+async fn stop_requested() {
+    let interrupt = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!(%error, "cannot listen for Ctrl-C");
+            std::future::pending::<()>().await;
+        }
+    };
+    let terminate = async {
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                terminate.recv().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "cannot listen for SIGTERM");
                 std::future::pending::<()>().await;
             }
-        })
-        .await
+        }
+    };
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+    }
 }
 
 /// The API's routes over `store`, with `clock` telling the date.

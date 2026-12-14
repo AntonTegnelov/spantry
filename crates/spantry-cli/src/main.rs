@@ -122,7 +122,7 @@ fn serve(listen: SocketAddr, store: SqliteStore) -> Result<String, Failure> {
         .with_writer(std::io::stderr)
         .init();
     let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_io()
+        .enable_all()
         .build()?;
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind(listen).await?;

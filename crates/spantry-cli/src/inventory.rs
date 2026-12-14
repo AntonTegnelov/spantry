@@ -25,7 +25,7 @@ pub enum InventoryCommand {
         #[arg(long, short)]
         category: Option<String>,
         /// Where it is kept.
-        #[arg(long = "in", default_value = "fridge")]
+        #[arg(long = "in", default_value_t = Location::default())]
         location: Location,
         /// The best-before date printed on the pack, as YYYY-MM-DD.
         #[arg(long, short)]

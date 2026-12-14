@@ -208,3 +208,32 @@ async fn shelf_lives_and_conversions_can_be_set_and_read() {
     ));
     assert_eq!(conversions, json!([conversion]));
 }
+
+#[tokio::test]
+async fn a_request_the_api_cannot_read_is_a_bad_request_in_the_error_shape() {
+    let api = api();
+
+    let (bad_date, date_body) = call(
+        &api,
+        Method::POST,
+        "/items",
+        Some(json!({
+            "product": "mjölk", "quantity": "1 l", "category": "dairy", "best_before": "2026-13-45"
+        })),
+    )
+    .await;
+    let (bad_id, id_body) = call(&api, Method::POST, "/items/abc/open", None).await;
+    let (no_type, type_body) = call(&api, Method::POST, "/plan", None).await;
+
+    assert_eq!(
+        (bad_date, bad_id, no_type),
+        (
+            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST
+        )
+    );
+    for body in [date_body, id_body, type_body] {
+        assert!(body["error"].is_string(), "{body}");
+    }
+}

@@ -6,7 +6,8 @@ use chrono::NaiveDate;
 use clap::{Args, Subcommand};
 use spantry_domain::inventory::{Category, Clock, Store};
 use spantry_domain::kitchen::{
-    CookRequest, Cooked, Demand, Kitchen, MissingReason, Plan, PlanStore, ShoppingList,
+    CookRequest, Cooked, DEFAULT_PLAN_DAYS, Demand, Kitchen, MissingReason, Plan, PlanStore,
+    ShoppingList,
 };
 use spantry_domain::recipe::{RecipeName, RecipeStore};
 
@@ -33,7 +34,7 @@ pub enum PlanCommand {
         #[arg(long, short)]
         portions: u32,
         /// How many days the portions cover.
-        #[arg(long, short, default_value_t = 7)]
+        #[arg(long, short, default_value_t = DEFAULT_PLAN_DAYS)]
         days: u32,
         /// The first day, as YYYY-MM-DD. Defaults to today.
         #[arg(long, short)]
