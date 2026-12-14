@@ -280,7 +280,7 @@ pub enum InventoryError {
     #[error("unknown category {category}; known categories are: {known}")]
     UnknownCategory { category: Category, known: String },
     #[error(
-        "no shelf life for {category} in the {location} when {}; add one with `spantry shelf-life set`",
+        "no shelf life for {category} in the {location} when {}",
         if *.opened { "opened" } else { "unopened" }
     )]
     MissingShelfLife {
