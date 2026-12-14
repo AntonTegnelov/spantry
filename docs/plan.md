@@ -101,9 +101,12 @@ The domain commands exist: `spantry ate <product> [amount]` (`POST /products/{na
 
 ### 9. Agents
 
-An MCP server over the same domain entry points, so an agent can read the inventory and plan and propose orders. Automatic ordering needs a grocery ordering API; none is known to exist for ICA today, so this step starts with finding one.
+An MCP server over the same domain entry points, so an agent can read the inventory and plan and propose orders.
+
+For ordering, a survey in December 2026 found no Swedish grocer that lets software check out; payment always stays with a person. The vision's ordering "without the owner having to interact" is therefore not achievable today, and step 9 delivers a filled cart that the owner approves and pays. The realistic route is Mathem's official MCP server (mathem.se/mcp). It offers product search, the cart and delivery slots, its login can be revoked, and its terms allow it for one's own shopping. Those terms also restrict combining Mathem data with other grocers' data, which matters once ICA purchase history arrives in step 6. ICA has no ordering API, not even an unofficial one. For Willys, the unofficial tools willys-agent and willys-mcp reach the checkout page, but they keep the owner's personnummer and password in plain configuration and depend on a private API, so they are not used.
 
 ## Open questions
 
 - Athenus: what its API looks like and how it represents meals and guests. Settled at the start of step 7, together with the Athenus side.
+- Ordering: whether the home is inside Mathem's delivery area; whether the agent talks to Mathem directly with Spantry only supplying the shopping list, or Spantry gets a `GroceryOrder` trait and keeps the product mapping itself. Settled at the start of step 9.
 - Hosting: which machine in the home runs the server, and whether the API needs authentication there. Settled at the start of step 5.
