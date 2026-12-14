@@ -256,5 +256,8 @@ fn the_shopping_list_groups_what_the_plan_still_needs() {
 
     let list = stdout(&spantry(&database, &["shop"]));
 
-    assert_eq!(list, "meat\n  300 g köttfärs\nother\n  5 ml spiskummin\n");
+    assert_eq!(
+        list,
+        "meat\n  300 g köttfärs\n(no category)\n  5 ml spiskummin\n"
+    );
 }

@@ -229,3 +229,15 @@ fn a_dish_partly_cooked_needs_only_its_remaining_batches() {
 
     assert_eq!(home.list(), ["500 g köttfärs"]);
 }
+
+#[test]
+fn stock_that_has_expired_by_today_does_not_count_even_if_the_plan_started_earlier() {
+    let home = Home::new();
+    home.recipe("chili", 6, &["500 g köttfärs"]);
+    home.stock("köttfärs", "meat", "500 g");
+    home.plan("2026-12-01", 6);
+
+    home.clock.0.set(date("2026-12-20"));
+
+    assert_eq!(home.list(), ["500 g köttfärs"]);
+}

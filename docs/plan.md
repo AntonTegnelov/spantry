@@ -39,7 +39,7 @@ Cooking is recorded as a fact: `spantry cook chili --freeze 4` takes the ingredi
 
 A plan meets a demand of portions over some days (`spantry plan new --portions 10`). Cooked portions in stock count first. Then rotation dishes are added a batch at a time in turn, ranked by how many of their ingredients expire within the demand and then by how long ago they were cooked, and portions the fridge cannot keep until they are eaten are marked for the freezer. There is one current plan; planning again replaces it, and cooking a planned dish marks it done.
 
-The shopping list (`spantry shop`) is what the dishes of the current plan that are not cooked yet need beyond the stock. Each dish, in cooking order, claims stock that is still good on its cooking day, converted to the recipe's unit, so stock shared by two dishes counts once. The rest is summed per product and grouped by category. Stock held only in a unit without a conversion is flagged instead of counted.
+The shopping list (`spantry shop`) is what the dishes of the current plan that are not cooked yet need beyond the stock. Each dish, in cooking order, claims stock that is still good on its cooking day, converted to the recipe's unit, so stock shared by two dishes counts once. The rest is summed per product and unit and grouped by category. Stock held only in a unit without a conversion is flagged instead of counted.
 
 ### Storage and hosting
 

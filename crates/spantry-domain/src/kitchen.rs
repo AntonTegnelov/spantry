@@ -448,7 +448,8 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
     /// cooked yet can be cooked on its day.
     ///
     /// Each dish, in cooking order, claims stock of its ingredients that is
-    /// still good on its cooking day, soonest expiry first, converted to the
+    /// still good on its cooking day (or today, once that day has passed),
+    /// soonest expiry first, converted to the
     /// recipe's unit. What is not covered goes on the list, summed per
     /// product and unit.
     ///
@@ -460,6 +461,7 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
         plan.cooking.retain(|planned| !planned.is_done());
         plan.cooking.sort_by_key(|planned| planned.cook_on);
         let stock = self.inventory().list()?;
+        let today = self.clock.today();
         let mut unclaimed: HashMap<ItemId, Quantity> = stock
             .iter()
             .map(|view| (view.item.id, view.item.quantity))
@@ -478,7 +480,8 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
                     ingredient.quantity.dimension(),
                 )?;
                 let usable = stock.iter().filter(|view| {
-                    view.item.product == ingredient.product && view.expires_on >= planned.cook_on
+                    view.item.product == ingredient.product
+                        && view.expires_on >= planned.cook_on.max(today)
                 });
                 let conversions = self.store.conversions(&ingredient.product)?;
                 let (short, held_in_another_unit) =

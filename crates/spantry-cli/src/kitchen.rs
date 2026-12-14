@@ -92,7 +92,7 @@ fn render_shopping_list(list: &ShoppingList) -> String {
     for entry in &list.entries {
         let category = entry.category.as_ref();
         if group != Some(category) {
-            let heading = category.map_or("other", Category::as_str);
+            let heading = category.map_or("(no category)", Category::as_str);
             writeln!(output, "{heading}").expect("writing to a String cannot fail");
             group = Some(category);
         }
