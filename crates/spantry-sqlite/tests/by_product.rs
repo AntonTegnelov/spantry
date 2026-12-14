@@ -6,7 +6,9 @@ use std::rc::Rc;
 use chrono::NaiveDate;
 use spantry_domain::conversion::Conversion;
 use spantry_domain::expiry::Location;
-use spantry_domain::inventory::{AddItem, Category, Clock, Inventory, InventoryError, ProductName};
+use spantry_domain::inventory::{
+    AddItem, Category, Clock, Inventory, InventoryError, ItemId, ProductName, Store,
+};
 use spantry_domain::quantity::Quantity;
 use spantry_sqlite::SqliteStore;
 
@@ -185,18 +187,6 @@ fn eating_more_than_is_stored_is_refused_and_changes_nothing() {
 }
 
 #[test]
-fn eating_a_product_that_is_not_stored_is_refused() {
-    let inventory = inventory();
-
-    let result = inventory.eat_product(&name("chili"), None);
-
-    assert!(
-        matches!(result, Err(InventoryError::NotEnoughStored { .. })),
-        "{result:?}"
-    );
-}
-
-#[test]
 fn taking_out_removes_the_soonest_expiring_whole_item_from_the_given_place() {
     let inventory = inventory();
     stock(
@@ -257,4 +247,42 @@ fn taking_out_from_a_place_that_holds_none_is_refused() {
         ),
         "{result:?}"
     );
+}
+
+#[test]
+fn eating_a_product_that_is_not_stored_says_none_is_stored() {
+    let inventory = inventory();
+
+    let result = inventory.eat_product(&name("chilli"), None);
+
+    assert!(
+        matches!(
+            result,
+            Err(InventoryError::NoneStored { location: None, .. })
+        ),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn eating_a_portion_of_a_product_kept_by_weight_asks_for_a_portion_size() {
+    let inventory = inventory();
+    stock(&inventory, "mjölk", "dairy", "1 l", Location::Fridge, None);
+
+    let result = inventory.eat_product(&name("mjölk"), None);
+
+    assert!(
+        matches!(result, Err(InventoryError::NoPortionSize(_))),
+        "{result:?}"
+    );
+    assert_eq!(holding(&inventory, "mjölk")[0].0, "1 l");
+}
+
+#[test]
+fn removing_an_item_that_is_already_gone_reports_that_nothing_was_removed() {
+    let store = SqliteStore::open_in_memory().unwrap();
+
+    let removed = store.remove_item(ItemId(7)).unwrap();
+
+    assert!(!removed);
 }

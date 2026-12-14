@@ -308,3 +308,27 @@ async fn speech_can_eat_a_portion_and_take_out_an_item_by_name() {
         (StatusCode::NOT_FOUND, StatusCode::BAD_REQUEST)
     );
 }
+
+#[tokio::test]
+async fn a_misspelled_field_is_refused_instead_of_ignored() {
+    let api = api();
+    call(
+        &api,
+        Method::POST,
+        "/items",
+        Some(json!({"product": "chili", "quantity": "4 st", "category": "cooked"})),
+    )
+    .await;
+
+    let (status, _) = call(
+        &api,
+        Method::POST,
+        "/products/chili/eat",
+        Some(json!({"amount": "3 st"})),
+    )
+    .await;
+    let (_, items) = call(&api, Method::GET, "/items", None).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(items[0]["quantity"], "4 st");
+}

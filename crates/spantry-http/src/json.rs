@@ -10,6 +10,7 @@ use spantry_domain::kitchen::{
 use spantry_domain::recipe::{Recipe, RecipeName};
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AddItem {
     pub product: String,
     pub quantity: String,
@@ -19,29 +20,34 @@ pub struct AddItem {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MoveItem {
     pub location: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EatItem {
     /// How much was eaten; all of it when absent.
     pub quantity: Option<String>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EatProduct {
     /// How much was eaten; one portion when absent.
     pub quantity: Option<String>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TakeOut {
     /// Where it was taken from; anywhere when absent.
     pub from: Option<String>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SetShelfLife {
     pub category: String,
     pub location: String,
@@ -50,6 +56,7 @@ pub struct SetShelfLife {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SetConversion {
     pub product: String,
     pub from: String,
@@ -57,6 +64,7 @@ pub struct SetConversion {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AddRecipe {
     pub name: String,
     pub portions: u32,
@@ -66,11 +74,13 @@ pub struct AddRecipe {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RecipeFilter {
     pub tag: Option<String>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Cook {
     pub recipe: String,
     pub batches: Option<u32>,
@@ -78,6 +88,7 @@ pub struct Cook {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewPlan {
     pub portions: u32,
     pub days: Option<u32>,

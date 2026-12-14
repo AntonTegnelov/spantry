@@ -352,11 +352,12 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    fn remove_item(&self, id: ItemId) -> Result<(), StoreError> {
-        self.connection
+    fn remove_item(&self, id: ItemId) -> Result<bool, StoreError> {
+        let removed = self
+            .connection
             .execute("DELETE FROM items WHERE id = ?1", params![id.0])
             .map_err(boxed)?;
-        Ok(())
+        Ok(removed == 1)
     }
 
     fn conversions(&self, product: &ProductName) -> Result<Vec<Conversion>, StoreError> {
