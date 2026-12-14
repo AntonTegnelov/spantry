@@ -31,9 +31,10 @@ GET /meal-demand?from=2026-12-15&days=7
   - `home`: an ordinary meal at home;
   - `away`: eaten elsewhere, no food needed;
   - `party`: a dinner party, linked to its calendar event.
-- `eaters` counts the people eating that meal.
+- `eaters` counts everyone eating that meal, the household included.
+- Every lunch and dinner in the period is returned, `away` ones too, so a missing meal is an error rather than "no demand".
 
-Spantry turns this into its `Demand`. The portions are the sum of `eaters` over the `packed` and `home` meals, because batch dishes cover both. `party` meals are planned separately (section 3), and `away` meals need nothing. Breakfast is left out until Spantry plans breakfasts.
+Spantry keeps the demand per day. Its `Demand` today holds one number of portions spread evenly over the days, which is wrong when the week is uneven (away at the start, everyone home at the end): portions would count as eaten on days nobody is home and stay in the fridge too long. In step 7, `Demand` becomes portions per date, the sum of `eaters` over the `packed` and `home` meals of that date, and the planner's stock coverage and freezer split use those dates. `party` meals are planned with the party (section 3), and `away` meals need nothing. Breakfast is left out until Spantry plans breakfasts.
 
 Athenus works out `kind` and `eaters` from what it knows: workdays, travel, guests. Spantry never reads raw calendar events.
 
@@ -43,28 +44,32 @@ When a plan is saved, Spantry puts each planned cooking into the calendar, so co
 
 ```
 PUT /external-events/spantry/{key}
+DELETE /external-events/spantry/{key}
+GET /external-events/spantry
 ```
 
 ```json
 {
   "date": "2026-12-15",
   "title": "Cook chili ×2",
-  "details": "12 portions, 6 to the freezer",
-  "link": "http://spantry.local:7878/plan"
+  "details": "12 portions, 6 to the freezer"
 }
 ```
 
-- `key` is chosen by Spantry and stable for one planned cooking, so writing again updates the event instead of adding a second one.
-- When a plan is replaced, Spantry deletes the events of the old plan that the new one does not keep: `DELETE /external-events/spantry/{key}`.
-- When a dish is cooked, Spantry updates its event (for example "Cooked chili ×2").
-- Spantry gives a date, not a time. Athenus places the event where it fits, or as an all-day item, and may tell Spantry nothing back.
+- Keys:
+  - a planned cooking that is not done yet has the key `plan-{recipe}-{date}`. Planning again gives the same key to the same dish on the same day, so its event is updated, not deleted and created again;
+  - a cooking that happened has the key `cooked-{session}`, after Spantry's cooking session. These events are history and are never deleted by a new plan.
+- Spantry syncs by reconciling the full set: after every plan change and every cooking, it reads the keys it has in Athenus (`GET`), writes every event it wants with `PUT`, and deletes every `plan-` key it no longer wants. A failed sync is finished by the next one, because the next one compares the whole set again; Spantry needs no record of what it wrote.
+- Spantry gives a date, not a time. Athenus places the event where it fits, or as an all-day item.
+- A link from the event to Spantry is left out until Spantry has a page for people and is reachable from a phone (the hosting decision in step 5).
 
 ## 3. Dinner parties: linked both ways
 
 A dinner party is an Athenus event. Spantry keeps the menu for it, keyed by the Athenus event id.
 
-- Athenus shows the menu by asking Spantry: `GET /parties/{event}` returns the dishes, the shopping still needed for them, and a link.
+- Athenus shows the menu by asking Spantry: `GET /parties/{event}` returns the dishes for that party, or 404 when no menu has been made yet.
 - Spantry learns of the party through the `party` meals in section 1, with the event id and the number of eaters.
+- The party's dishes join the current plan, so the one shopping list covers both and stock shared by the weekly dishes and the party is counted once.
 - Planning the menu is Spantry work. Choosing the date and the guests is Athenus work.
 
 ## Authentication and reachability
@@ -73,8 +78,8 @@ Each side calls the other over HTTP inside the home network, with a bearer token
 
 ## Failure
 
-- If Athenus cannot be reached, planning falls back to demand entered by hand (`spantry plan new --portions N`), and says so.
-- Writing cooking events is retried on the next plan change. A failed write never blocks planning or cooking.
+- `spantry plan new --portions N` keeps working and overrides the calendar. Without `--portions`, the demand comes from Athenus; if Athenus cannot be reached, planning is refused with an error that says so and suggests `--portions`. It never reuses an earlier number.
+- A failed sync of cooking events never blocks planning or cooking; the next sync finishes it (section 2).
 
 ## Open questions
 
