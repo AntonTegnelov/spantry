@@ -83,7 +83,7 @@ fn hint(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
     use spantry_domain::kitchen::KitchenError;
 
     let inventory = match error.downcast_ref::<KitchenError>() {
-        Some(KitchenError::NoPlan) => return Some("make one with `spantry plan new`"),
+        Some(KitchenError::NoPlan) => return Some("make one with `spantry plan new --portions N`"),
         Some(KitchenError::EmptyRotation) => {
             return Some("add a dish with `spantry rotation add`");
         }
