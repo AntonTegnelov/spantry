@@ -4,7 +4,9 @@ use std::rc::Rc;
 use chrono::{Days, NaiveDate};
 use spantry_domain::conversion::Conversion;
 use spantry_domain::expiry::Location;
-use spantry_domain::inventory::{AddItem, Category, Clock, Inventory, ItemView, ProductName};
+use spantry_domain::inventory::{
+    AddItem, Category, Clock, Inventory, ItemView, ProductName, ShelfLife,
+};
 use spantry_domain::kitchen::{CookRequest, Demand, Kitchen, KitchenError};
 use spantry_domain::quantity::Quantity;
 use spantry_domain::recipe::{Cookbook, Ingredient, Recipe, RecipeName, Tag};
@@ -283,7 +285,7 @@ fn a_large_demand_cooks_every_dish_in_turn_and_freezes_what_the_fridge_cannot_ke
     let frozen: u32 = plan.cooking.iter().map(|c| c.freeze).sum();
     assert_eq!(batches, 4);
     assert_eq!(portions, 16);
-    assert_eq!(frozen, 10);
+    assert_eq!(frozen, 8);
 }
 
 #[test]
@@ -304,5 +306,126 @@ fn cooking_a_planned_dish_marks_it_done_in_the_saved_plan() {
     home.kitchen().cook(&cook("chili", 1, 0)).unwrap();
 
     let saved = home.kitchen().current_plan().unwrap().unwrap();
-    assert!(saved.cooking[0].cooked);
+    assert!(saved.cooking[0].is_done());
+}
+
+#[test]
+fn a_cooking_that_fails_halfway_leaves_the_stock_untouched() {
+    let home = Home::new();
+    home.inventory()
+        .set_shelf_life(&ShelfLife {
+            category: Category::new("spices").unwrap(),
+            location: Location::Fridge,
+            opened: false,
+            days: 30,
+        })
+        .unwrap();
+    home.stock("köttfärs", "meat", "500 g", None);
+    home.stock("chilipasta", "spices", "100 g", None);
+    home.recipe("chili", 6, &["500 g köttfärs", "10 g chilipasta"]);
+
+    let result = home.kitchen().cook(&cook("chili", 1, 0));
+
+    assert!(result.is_err());
+    assert_eq!(
+        home.holding("köttfärs"),
+        vec![(quantity("500 g"), Location::Fridge)]
+    );
+    assert_eq!(home.holding("chili"), vec![]);
+}
+
+#[test]
+fn an_amount_too_small_for_the_stored_unit_does_not_stop_the_cooking() {
+    let home = Home::new();
+    home.stock("buljong", "condiments", "1 st", None);
+    let cube = Conversion::new(quantity("1 st"), quantity("1 l")).unwrap();
+    home.inventory()
+        .set_conversion(&ProductName::new("buljong").unwrap(), cube)
+        .unwrap();
+    home.recipe("soppa", 4, &["0,4 ml buljong"]);
+
+    let cooked = home.kitchen().cook(&cook("soppa", 1, 0));
+
+    assert!(cooked.is_ok(), "{cooked:?}");
+}
+
+#[test]
+fn fridge_portions_only_count_for_the_days_before_they_expire() {
+    let home = Home::new();
+    home.recipe("chili", 6, &["500 g köttfärs"]);
+    home.kitchen().cook(&cook("chili", 1, 0)).unwrap();
+
+    let plan = home.kitchen().plan(week(14)).unwrap();
+
+    assert_eq!(plan.from_stock, 6);
+    let later = home
+        .kitchen()
+        .plan(Demand {
+            start: date("2026-12-04"),
+            days: 7,
+            portions: 14,
+        })
+        .unwrap();
+    assert_eq!(later.from_stock, 2);
+}
+
+#[test]
+fn food_that_has_already_expired_does_not_pull_its_dish_forward() {
+    let home = Home::new();
+    home.recipe("chili", 6, &["500 g köttfärs"]);
+    home.recipe("fiskgratäng", 6, &["400 g torsk"]);
+    home.stock("torsk", "fish", "400 g", None);
+    home.clock.advance(5);
+
+    let plan = home
+        .kitchen()
+        .plan(Demand {
+            start: date("2026-12-06"),
+            days: 7,
+            portions: 5,
+        })
+        .unwrap();
+
+    let dishes: Vec<&RecipeName> = plan.cooking.iter().map(|c| &c.recipe).collect();
+    assert_eq!(dishes, [&name("chili")]);
+}
+
+#[test]
+fn a_demand_beyond_what_can_be_counted_is_refused_at_once() {
+    let home = Home::new();
+    home.recipe("chili", 6, &["500 g köttfärs"]);
+
+    let result = home.kitchen().plan(week(u32::MAX));
+
+    assert!(matches!(result, Err(KitchenError::TooLarge(_))));
+}
+
+#[test]
+fn cooking_fewer_batches_than_planned_leaves_the_rest_to_cook() {
+    let home = Home::new();
+    home.recipe("chili", 6, &["500 g köttfärs"]);
+    home.kitchen().plan(week(12)).unwrap();
+
+    home.kitchen().cook(&cook("chili", 1, 0)).unwrap();
+
+    let saved = home.kitchen().current_plan().unwrap().unwrap();
+    assert_eq!(
+        (saved.cooking[0].batches, saved.cooking[0].batches_cooked),
+        (2, 1)
+    );
+    assert!(!saved.cooking[0].is_done());
+}
+
+#[test]
+fn a_removed_recipe_leaves_the_plan() {
+    let home = Home::new();
+    home.recipe("chili", 6, &["500 g köttfärs"]);
+    home.kitchen().plan(week(6)).unwrap();
+
+    Cookbook::new(&home.store).remove(&name("chili")).unwrap();
+
+    assert_eq!(
+        home.kitchen().current_plan().unwrap().unwrap().cooking,
+        vec![]
+    );
 }

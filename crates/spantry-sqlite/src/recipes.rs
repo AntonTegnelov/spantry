@@ -89,47 +89,56 @@ impl RecipeStore for SqliteStore {
     }
 
     fn insert_recipe(&self, recipe: &Recipe) -> Result<(), StoreError> {
-        let transaction = self.connection.unchecked_transaction().map_err(boxed)?;
-        transaction
-            .execute(
-                "INSERT INTO recipes (name, portions) VALUES (?1, ?2)",
-                params![recipe.name().as_str(), recipe.portions()],
-            )
-            .map_err(boxed)?;
-        for tag in recipe.tags() {
-            transaction
+        self.in_savepoint(|| {
+            self.connection
                 .execute(
-                    "INSERT INTO recipe_tags (recipe, tag) VALUES (?1, ?2)",
-                    params![recipe.name().as_str(), tag.name()],
+                    "INSERT INTO recipes (name, portions) VALUES (?1, ?2)",
+                    params![recipe.name().as_str(), recipe.portions()],
                 )
                 .map_err(boxed)?;
-        }
-        for (position, ingredient) in (0i64..).zip(recipe.ingredients()) {
-            transaction
-                .execute(
-                    "INSERT INTO ingredients (recipe, position, product, unit, thousandths) \
+            for tag in recipe.tags() {
+                self.connection
+                    .execute(
+                        "INSERT INTO recipe_tags (recipe, tag) VALUES (?1, ?2)",
+                        params![recipe.name().as_str(), tag.name()],
+                    )
+                    .map_err(boxed)?;
+            }
+            for (position, ingredient) in (0i64..).zip(recipe.ingredients()) {
+                self.connection
+                    .execute(
+                        "INSERT INTO ingredients (recipe, position, product, unit, thousandths) \
                      VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        recipe.name().as_str(),
-                        position,
-                        ingredient.product.as_str(),
-                        ingredient.quantity.dimension().base_unit(),
-                        thousandths(ingredient.quantity)?
-                    ],
-                )
-                .map_err(boxed)?;
-        }
-        transaction.commit().map_err(boxed)
+                        params![
+                            recipe.name().as_str(),
+                            position,
+                            ingredient.product.as_str(),
+                            ingredient.quantity.dimension().base_unit(),
+                            thousandths(ingredient.quantity)?
+                        ],
+                    )
+                    .map_err(boxed)?;
+            }
+            Ok(())
+        })
     }
 
     fn remove_recipe(&self, recipe_name: &RecipeName) -> Result<(), StoreError> {
-        self.connection
-            .execute(
-                "DELETE FROM recipes WHERE name = ?1",
-                params![recipe_name.as_str()],
-            )
-            .map_err(boxed)?;
-        Ok(())
+        self.in_savepoint(|| {
+            self.connection
+                .execute(
+                    "DELETE FROM planned_cooking WHERE recipe = ?1",
+                    params![recipe_name.as_str()],
+                )
+                .map_err(boxed)?;
+            self.connection
+                .execute(
+                    "DELETE FROM recipes WHERE name = ?1",
+                    params![recipe_name.as_str()],
+                )
+                .map_err(boxed)?;
+            Ok(())
+        })
     }
 
     fn rotation(&self) -> Result<Vec<RecipeName>, StoreError> {

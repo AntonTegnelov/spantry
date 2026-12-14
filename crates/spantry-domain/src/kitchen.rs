@@ -41,7 +41,15 @@ pub struct PlannedCooking {
     /// How many of the portions to freeze, because the fridge cannot keep
     /// them until they are eaten.
     pub freeze: u32,
-    pub cooked: bool,
+    /// How many of the batches have been cooked so far.
+    pub batches_cooked: u32,
+}
+
+impl PlannedCooking {
+    #[must_use]
+    pub fn is_done(&self) -> bool {
+        self.batches_cooked >= self.batches
+    }
 }
 
 /// How a demand is met: portions already in stock, then dishes to cook.
@@ -205,52 +213,60 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
             return Err(KitchenError::NotACookedProduct(product));
         }
 
-        let mut missing = Vec::new();
-        for ingredient in recipe.ingredients() {
-            let needed = ingredient.quantity.scaled(
-                u64::from(request.batches),
-                1,
-                ingredient.quantity.dimension(),
-            )?;
-            missing.extend(self.take_from_stock(&ingredient.product, needed)?);
-        }
-
-        let mut stored = Vec::new();
-        for (count, location) in [
-            (portions - request.freeze, Location::Fridge),
-            (request.freeze, Location::Freezer),
-        ] {
-            if count > 0 {
-                stored.push(self.inventory().add(AddItem {
-                    product: product.clone(),
-                    category: Some(cooked.clone()),
-                    quantity: Quantity::from_thousandths(Dimension::Count, u64::from(count) * 1000),
-                    location,
-                    printed_best_before: None,
-                })?);
+        self.store.atomically(|| {
+            let mut missing = Vec::new();
+            for ingredient in recipe.ingredients() {
+                let needed = ingredient.quantity.scaled(
+                    u64::from(request.batches),
+                    1,
+                    ingredient.quantity.dimension(),
+                )?;
+                missing.extend(self.take_from_stock(&ingredient.product, needed)?);
             }
-        }
 
-        let session = Session {
-            recipe: recipe.name().clone(),
-            cooked_on: self.clock.today(),
-            batches: request.batches,
-            portions,
-        };
-        self.store.record_session(&session)?;
-        if let Some(mut plan) = self.store.plan()?
-            && let Some(planned) = plan
-                .cooking
-                .iter_mut()
-                .find(|planned| !planned.cooked && planned.recipe == session.recipe)
-        {
-            planned.cooked = true;
-            self.store.save_plan(&plan)?;
-        }
-        Ok(Cooked {
-            session,
-            missing,
-            stored,
+            let mut stored = Vec::new();
+            for (count, location) in [
+                (portions - request.freeze, Location::Fridge),
+                (request.freeze, Location::Freezer),
+            ] {
+                if count > 0 {
+                    stored.push(self.inventory().add(AddItem {
+                        product: product.clone(),
+                        category: Some(cooked.clone()),
+                        quantity: Quantity::from_thousandths(
+                            Dimension::Count,
+                            u64::from(count) * 1000,
+                        ),
+                        location,
+                        printed_best_before: None,
+                    })?);
+                }
+            }
+
+            let session = Session {
+                recipe: recipe.name().clone(),
+                cooked_on: self.clock.today(),
+                batches: request.batches,
+                portions,
+            };
+            self.store.record_session(&session)?;
+            if let Some(mut plan) = self.store.plan()?
+                && let Some(planned) = plan
+                    .cooking
+                    .iter_mut()
+                    .find(|planned| !planned.is_done() && planned.recipe == session.recipe)
+            {
+                planned.batches_cooked = planned
+                    .batches_cooked
+                    .saturating_add(session.batches)
+                    .min(planned.batches);
+                self.store.save_plan(&plan)?;
+            }
+            Ok(Cooked {
+                session,
+                missing,
+                stored,
+            })
         })
     }
 
@@ -286,6 +302,12 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
                     .into());
                 }
             };
+            if wanted.is_zero() {
+                // Less than a thousandth of the unit the stock is kept in:
+                // too little to take from it, and too little to be missing.
+                remaining = wanted;
+                break;
+            }
             let taken = if wanted.thousandths() <= held.thousandths() {
                 wanted
             } else {
@@ -347,7 +369,7 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
             .checked_add_days(Days::new(u64::from(demand.days)))
             .ok_or(KitchenError::TooLarge("the number of days"))?;
         let stock = self.inventory().list()?;
-        let from_stock = cooked_portions(&stock, demand.start).min(demand.portions);
+        let from_stock = cooked_portions_eaten(&stock, demand);
         let to_cook = demand.portions - from_stock;
 
         let cooking = if to_cook == 0 {
@@ -359,7 +381,7 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
                     .store
                     .recipe(&name)?
                     .ok_or_else(|| RecipeError::NotFound(name.clone()))?;
-                let expiring = expiring_ingredients(&recipe, &stock, end);
+                let expiring = expiring_ingredients(&recipe, &stock, demand.start, end);
                 candidates.push((recipe, last_cooked, expiring));
             }
             if candidates.is_empty() {
@@ -376,7 +398,7 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
                 .map(|(recipe, _, _)| recipe)
                 .collect();
             let fresh_days = self.cooked_fridge_days()?;
-            schedule(&recipes, demand, to_cook, fresh_days)
+            schedule(&recipes, demand, to_cook, fresh_days)?
         };
 
         let plan = Plan {
@@ -418,29 +440,49 @@ fn cooked_category() -> Category {
     Category(COOKED.to_owned())
 }
 
-/// Whole portions of cooked food that are still good on `day`.
-fn cooked_portions(stock: &[ItemView], day: NaiveDate) -> u32 {
-    let portions: u64 = stock
-        .iter()
-        .filter(|view| {
-            view.item.category.as_str() == COOKED
-                && view.item.quantity.dimension() == Dimension::Count
-                && view.expires_on >= day
-        })
-        .map(|view| view.item.quantity.thousandths() / 1000)
-        .sum();
-    u32::try_from(portions).unwrap_or(u32::MAX)
+/// How many portions the demand eats on its days up to and including
+/// `last_day`, eating at an even rate. Portions expiring on a day can still
+/// be eaten that day.
+fn eaten_by(demand: Demand, last_day: NaiveDate) -> u64 {
+    let days = (last_day - demand.start).num_days() + 1;
+    let days = u64::try_from(days.clamp(0, i64::from(demand.days))).unwrap_or(0);
+    (u64::from(demand.portions) * days).div_ceil(u64::from(demand.days))
 }
 
-/// How many of a recipe's ingredients are in stock and expire before `end`.
-fn expiring_ingredients(recipe: &Recipe, stock: &[ItemView], end: NaiveDate) -> usize {
+/// How many portions of the demand cooked food in stock covers: each lot,
+/// soonest expiry first, covers only what is eaten before it expires.
+fn cooked_portions_eaten(stock: &[ItemView], demand: Demand) -> u32 {
+    let mut covered: u64 = 0;
+    for view in stock {
+        if view.item.category.as_str() != COOKED
+            || view.item.quantity.dimension() != Dimension::Count
+        {
+            continue;
+        }
+        let lot = view.item.quantity.thousandths() / 1000;
+        let room = eaten_by(demand, view.expires_on).saturating_sub(covered);
+        covered += lot.min(room);
+    }
+    u32::try_from(covered).expect("covered never exceeds the demand, which is a u32")
+}
+
+/// How many of a recipe's ingredients are in stock and expire within the
+/// demand: still good on `start`, gone by `end`.
+fn expiring_ingredients(
+    recipe: &Recipe,
+    stock: &[ItemView],
+    start: NaiveDate,
+    end: NaiveDate,
+) -> usize {
     recipe
         .ingredients()
         .iter()
         .filter(|ingredient| {
-            stock
-                .iter()
-                .any(|view| view.item.product == ingredient.product && view.expires_on < end)
+            stock.iter().any(|view| {
+                view.item.product == ingredient.product
+                    && view.expires_on >= start
+                    && view.expires_on < end
+            })
         })
         .count()
 }
@@ -448,45 +490,68 @@ fn expiring_ingredients(recipe: &Recipe, stock: &[ItemView], end: NaiveDate) -> 
 /// Adds one batch at a time to the ranked `recipes` in turn until they make
 /// `to_cook` portions, then marks for freezing what will not be eaten while
 /// still fresh, taking it from the last dishes first.
+///
+/// Whole rounds through the recipes are counted by division, so a large
+/// demand costs no more than a small one.
 fn schedule(
     recipes: &[Recipe],
     demand: Demand,
     to_cook: u32,
     fresh_days: u32,
-) -> Vec<PlannedCooking> {
-    let mut cooking: Vec<PlannedCooking> = Vec::new();
-    let mut produced = 0u32;
-    for recipe in recipes.iter().cycle() {
-        if produced >= to_cook {
+) -> Result<Vec<PlannedCooking>, KitchenError> {
+    let round: u64 = recipes
+        .iter()
+        .map(|recipe| u64::from(recipe.portions()))
+        .sum();
+    let to_cook_wide = u64::from(to_cook);
+    let full_rounds = to_cook_wide / round;
+    let mut produced = full_rounds * round;
+    let mut batches: Vec<u64> = vec![full_rounds; recipes.len()];
+    for (recipe, count) in recipes.iter().zip(batches.iter_mut()) {
+        if produced >= to_cook_wide {
             break;
         }
-        match cooking
-            .iter_mut()
-            .find(|planned| &planned.recipe == recipe.name())
-        {
-            Some(planned) => {
-                planned.batches += 1;
-                planned.portions += recipe.portions();
-            }
-            None => cooking.push(PlannedCooking {
-                recipe: recipe.name().clone(),
-                cook_on: demand.start,
-                batches: 1,
-                portions: recipe.portions(),
-                freeze: 0,
-                cooked: false,
-            }),
-        }
-        produced += recipe.portions();
+        *count += 1;
+        produced += u64::from(recipe.portions());
     }
 
-    let eaten_fresh = (u64::from(to_cook) * u64::from(fresh_days)).div_ceil(u64::from(demand.days));
-    let kept_fresh = u32::try_from(eaten_fresh).unwrap_or(u32::MAX).min(produced);
+    let mut cooking = Vec::new();
+    for (recipe, count) in recipes.iter().zip(batches) {
+        if count == 0 {
+            continue;
+        }
+        let portions = u64::from(recipe.portions()) * count;
+        cooking.push(PlannedCooking {
+            recipe: recipe.name().clone(),
+            cook_on: demand.start,
+            batches: u32::try_from(count)
+                .map_err(|_| KitchenError::TooLarge("the number of batches"))?,
+            portions: u32::try_from(portions)
+                .map_err(|_| KitchenError::TooLarge("the number of portions"))?,
+            freeze: 0,
+            batches_cooked: 0,
+        });
+    }
+    let produced =
+        u32::try_from(produced).map_err(|_| KitchenError::TooLarge("the number of portions"))?;
+
+    let fresh_until = demand
+        .start
+        .checked_add_days(Days::new(u64::from(fresh_days)))
+        .ok_or(KitchenError::TooLarge("the shelf life of cooked food"))?;
+    let eaten_fresh = eaten_by(
+        Demand {
+            portions: to_cook,
+            ..demand
+        },
+        fresh_until,
+    );
+    let kept_fresh = u32::try_from(eaten_fresh).map_or(produced, |fresh| fresh.min(produced));
     let mut to_freeze = produced - kept_fresh;
     for planned in cooking.iter_mut().rev() {
         let freeze = to_freeze.min(planned.portions);
         planned.freeze = freeze;
         to_freeze -= freeze;
     }
-    cooking
+    Ok(cooking)
 }

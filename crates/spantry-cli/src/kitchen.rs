@@ -149,7 +149,13 @@ fn render_plan(plan: &Plan) -> String {
                 planned.batches.to_string(),
                 planned.portions.to_string(),
                 planned.freeze.to_string(),
-                if planned.cooked { "done" } else { "" }.to_owned(),
+                if planned.is_done() {
+                    "done".to_owned()
+                } else if planned.batches_cooked > 0 {
+                    format!("{} of {} cooked", planned.batches_cooked, planned.batches)
+                } else {
+                    String::new()
+                },
             ]
         })
         .collect();

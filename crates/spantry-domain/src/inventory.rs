@@ -134,6 +134,17 @@ pub struct StoreError(#[from] pub Box<dyn std::error::Error + Send + Sync>);
 
 /// Where products, items and the shelf-life table are kept.
 pub trait Store {
+    /// Runs `work` so that either all of the store writes it makes land or
+    /// none do.
+    ///
+    /// # Errors
+    /// The error `work` returns, after its writes are undone, or a
+    /// [`StoreError`] when the store cannot start, keep or undo them.
+    fn atomically<T, E: From<StoreError>>(
+        &self,
+        work: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E>;
+
     /// The category a product was first stored under, if it has been stored before.
     ///
     /// # Errors
@@ -206,7 +217,13 @@ pub trait Store {
     ) -> Result<(), StoreError>;
 }
 
-impl<T: Store + ?Sized> Store for &T {
+impl<S: Store + ?Sized> Store for &S {
+    fn atomically<T, E: From<StoreError>>(
+        &self,
+        work: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        (**self).atomically(work)
+    }
     fn product_category(&self, product: &ProductName) -> Result<Option<Category>, StoreError> {
         (**self).product_category(product)
     }

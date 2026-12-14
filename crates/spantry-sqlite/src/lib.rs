@@ -68,6 +68,33 @@ impl SqliteStore {
     }
 }
 
+impl SqliteStore {
+    /// Runs `work` inside a savepoint, so that either all of its writes
+    /// land or none do. Savepoints nest, so `work` may use others.
+    fn in_savepoint<T, E: From<StoreError>>(
+        &self,
+        work: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.connection
+            .execute_batch("SAVEPOINT spantry")
+            .map_err(boxed)?;
+        match work() {
+            Ok(value) => {
+                self.connection
+                    .execute_batch("RELEASE spantry")
+                    .map_err(boxed)?;
+                Ok(value)
+            }
+            Err(error) => {
+                self.connection
+                    .execute_batch("ROLLBACK TO spantry; RELEASE spantry")
+                    .map_err(boxed)?;
+                Err(error)
+            }
+        }
+    }
+}
+
 fn boxed(error: impl std::error::Error + Send + Sync + 'static) -> StoreError {
     StoreError(Box::new(error))
 }
@@ -185,6 +212,13 @@ fn thousandths(quantity: Quantity) -> Result<i64, StoreError> {
 }
 
 impl Store for SqliteStore {
+    fn atomically<T, E: From<StoreError>>(
+        &self,
+        work: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.in_savepoint(work)
+    }
+
     fn product_category(&self, product: &ProductName) -> Result<Option<Category>, StoreError> {
         let category: Option<String> = self
             .connection
@@ -369,32 +403,33 @@ impl Store for SqliteStore {
     ) -> Result<(), StoreError> {
         let from = conversion.from();
         let to = conversion.to();
-        let transaction = self.connection.unchecked_transaction().map_err(boxed)?;
-        transaction
-            .execute(
-                "DELETE FROM conversions WHERE product = ?1 \
+        self.in_savepoint(|| {
+            self.connection
+                .execute(
+                    "DELETE FROM conversions WHERE product = ?1 \
                  AND ((from_unit = ?2 AND to_unit = ?3) OR (from_unit = ?3 AND to_unit = ?2))",
-                params![
-                    product.as_str(),
-                    from.dimension().base_unit(),
-                    to.dimension().base_unit()
-                ],
-            )
-            .map_err(boxed)?;
-        transaction
-            .execute(
-                "INSERT INTO conversions \
+                    params![
+                        product.as_str(),
+                        from.dimension().base_unit(),
+                        to.dimension().base_unit()
+                    ],
+                )
+                .map_err(boxed)?;
+            self.connection
+                .execute(
+                    "INSERT INTO conversions \
                  (product, from_unit, from_thousandths, to_unit, to_thousandths) \
                  VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    product.as_str(),
-                    from.dimension().base_unit(),
-                    thousandths(from)?,
-                    to.dimension().base_unit(),
-                    thousandths(to)?
-                ],
-            )
-            .map_err(boxed)?;
-        transaction.commit().map_err(boxed)
+                    params![
+                        product.as_str(),
+                        from.dimension().base_unit(),
+                        thousandths(from)?,
+                        to.dimension().base_unit(),
+                        thousandths(to)?
+                    ],
+                )
+                .map_err(boxed)?;
+            Ok(())
+        })
     }
 }

@@ -45,11 +45,11 @@ impl PlanStore for SqliteStore {
     }
 
     fn save_plan(&self, plan: &Plan) -> Result<(), StoreError> {
-        let transaction = self.connection.unchecked_transaction().map_err(boxed)?;
-        transaction
+        self.in_savepoint(|| {
+        self.connection
             .execute_batch("DELETE FROM planned_cooking; DELETE FROM plan;")
             .map_err(boxed)?;
-        transaction
+        self.connection
             .execute(
                 "INSERT INTO plan (id, start, days, portions, from_stock) VALUES (1, ?1, ?2, ?3, ?4)",
                 params![
@@ -61,10 +61,10 @@ impl PlanStore for SqliteStore {
             )
             .map_err(boxed)?;
         for (position, planned) in (0i64..).zip(&plan.cooking) {
-            transaction
+            self.connection
                 .execute(
                     "INSERT INTO planned_cooking \
-                     (position, recipe, cook_on, batches, portions, freeze, cooked) \
+                     (position, recipe, cook_on, batches, portions, freeze, batches_cooked) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
                         position,
@@ -73,12 +73,13 @@ impl PlanStore for SqliteStore {
                         planned.batches,
                         planned.portions,
                         planned.freeze,
-                        planned.cooked
+                        planned.batches_cooked
                     ],
                 )
                 .map_err(boxed)?;
         }
-        transaction.commit().map_err(boxed)
+            Ok(())
+        })
     }
 
     fn plan(&self) -> Result<Option<Plan>, StoreError> {
@@ -97,7 +98,7 @@ impl PlanStore for SqliteStore {
         let mut statement = self
             .connection
             .prepare(
-                "SELECT recipe, cook_on, batches, portions, freeze, cooked \
+                "SELECT recipe, cook_on, batches, portions, freeze, batches_cooked \
                  FROM planned_cooking ORDER BY position",
             )
             .map_err(boxed)?;
@@ -109,19 +110,20 @@ impl PlanStore for SqliteStore {
                     row.get::<_, i64>(2)?,
                     row.get::<_, i64>(3)?,
                     row.get::<_, i64>(4)?,
-                    row.get::<_, bool>(5)?,
+                    row.get::<_, i64>(5)?,
                 ))
             })
             .map_err(boxed)?
             .map(|row| {
-                let (recipe, cook_on, batches, portions, freeze, cooked) = row.map_err(boxed)?;
+                let (recipe, cook_on, batches, portions, freeze, batches_cooked) =
+                    row.map_err(boxed)?;
                 Ok(PlannedCooking {
                     recipe: name("recipe", &recipe, RecipeName::new)?,
                     cook_on: day("cook_on", &cook_on)?,
                     batches: count("batches", batches)?,
                     portions: count("portions", portions)?,
                     freeze: count("freeze", freeze)?,
-                    cooked,
+                    batches_cooked: count("batches_cooked", batches_cooked)?,
                 })
             })
             .collect::<Result<Vec<_>, StoreError>>()?;

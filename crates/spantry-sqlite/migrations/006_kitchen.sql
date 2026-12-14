@@ -24,5 +24,5 @@ CREATE TABLE planned_cooking (
     batches INTEGER NOT NULL CHECK (batches > 0),
     portions INTEGER NOT NULL CHECK (portions > 0),
     freeze INTEGER NOT NULL CHECK (freeze >= 0 AND freeze <= portions),
-    cooked INTEGER NOT NULL CHECK (cooked IN (0, 1))
+    batches_cooked INTEGER NOT NULL CHECK (batches_cooked >= 0 AND batches_cooked <= batches)
 ) STRICT;
