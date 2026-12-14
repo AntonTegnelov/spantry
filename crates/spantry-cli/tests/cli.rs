@@ -227,3 +227,37 @@ fn cooking_takes_ingredients_and_a_plan_counts_the_portions_in_stock() {
     );
     assert!(plan.contains("chili  2026-12-14  1"), "{plan}");
 }
+
+#[test]
+fn the_shopping_list_groups_what_the_plan_still_needs() {
+    let database = Database::new("shop");
+    stdout(&spantry(
+        &database,
+        &["add", "köttfärs", "200 g", "-c", "meat", "-b", "2099-01-01"],
+    ));
+    stdout(&spantry(
+        &database,
+        &[
+            "recipe",
+            "add",
+            "chili",
+            "-p",
+            "6",
+            "-t",
+            "batch",
+            "-i",
+            "500 g köttfärs",
+            "-i",
+            "1 tsk spiskummin",
+        ],
+    ));
+    stdout(&spantry(&database, &["rotation", "add", "chili"]));
+    stdout(&spantry(&database, &["plan", "new", "--portions", "6"]));
+
+    let list = stdout(&spantry(&database, &["shop"]));
+
+    assert_eq!(
+        list,
+        "meat\n  300 g köttfärs\n(no category)\n  5 ml spiskummin\n"
+    );
+}

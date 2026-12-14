@@ -156,6 +156,20 @@ impl Quantity {
         Ok(Quantity::from_thousandths(self.dimension, thousandths))
     }
 
+    /// The sum of two quantities of the same dimension.
+    ///
+    /// # Errors
+    /// [`QuantityError::DimensionMismatch`] when the dimensions differ, and
+    /// [`QuantityError::Overflow`] when the sum does not fit.
+    pub fn checked_add(self, other: Quantity) -> Result<Quantity, QuantityError> {
+        self.same_dimension(other)?;
+        let thousandths = self
+            .thousandths
+            .checked_add(other.thousandths)
+            .ok_or_else(|| QuantityError::Overflow(format!("{self} plus {other}")))?;
+        Ok(Quantity::from_thousandths(self.dimension, thousandths))
+    }
+
     /// This quantity scaled by `numerator / denominator`, rounded to the
     /// nearest thousandth of the base unit, in `dimension`.
     ///
