@@ -101,7 +101,9 @@ The domain commands exist: `spantry ate <product> [amount]` (`POST /products/{na
 
 ### 9. Agents
 
-An MCP server over the same domain entry points, so an agent can read the inventory and plan and propose orders. Automatic ordering needs a grocery ordering API; none is known to exist for ICA today, so this step starts with finding one.
+An MCP server over the same domain entry points, so an agent can read the inventory and plan and propose orders.
+
+For ordering, a survey in December 2026 found no Swedish grocer that lets software check out; payment always stays with a person. The realistic route is Mathem's official MCP server (mathem.se/mcp): product search, the cart and delivery slots, with a revocable login and terms that allow it for one's own shopping. The agent fills the cart from the shopping list and books a slot, and the owner approves and pays in Mathem. That needs a mapping from Spantry's products to Mathem's, and an address in Mathem's delivery area. ICA has no ordering API, not even an unofficial one. Willys has unofficial tools that reach the checkout page, but they store the BankID-linked login in plain configuration and depend on a private API, so they are not used.
 
 ## Open questions
 
