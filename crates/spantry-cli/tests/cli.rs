@@ -163,7 +163,7 @@ fn a_recipe_is_added_shown_and_put_into_the_rotation() {
         "Added chili (6 portions; batch)\n  500 g köttfärs\n  2,5 ml salt\n"
     );
     assert_eq!(rotation, "chili is in the rotation\n");
-    assert_eq!(listed, "chili\n");
+    assert_eq!(listed, "dish   last cooked\nchili  never\n");
 }
 
 #[test]
@@ -180,4 +180,50 @@ fn a_recipe_without_ingredients_is_refused_by_the_command_line() {
         stdout(&spantry(&database, &["recipe", "list"])),
         "No recipes.\n"
     );
+}
+
+#[test]
+fn cooking_takes_ingredients_and_a_plan_counts_the_portions_in_stock() {
+    let database = Database::new("kitchen");
+    stdout(&spantry(
+        &database,
+        &["add", "köttfärs", "500 g", "-c", "meat"],
+    ));
+    stdout(&spantry(
+        &database,
+        &[
+            "recipe",
+            "add",
+            "chili",
+            "-p",
+            "6",
+            "-t",
+            "batch",
+            "-i",
+            "500 g köttfärs",
+            "-i",
+            "1 tsk salt",
+        ],
+    ));
+    stdout(&spantry(&database, &["rotation", "add", "chili"]));
+
+    let cooked = stdout(&spantry(&database, &["cook", "chili", "--freeze", "4"]));
+    let plan = stdout(&spantry(
+        &database,
+        &["plan", "new", "--portions", "10", "--start", "2026-12-14"],
+    ));
+
+    assert!(
+        cooked.starts_with("Cooked chili (6 portions)\n"),
+        "{cooked}"
+    );
+    assert!(
+        cooked.ends_with("Not taken from stock:\n  5 ml salt (not in stock)\n"),
+        "{cooked}"
+    );
+    assert!(
+        plan.starts_with("10 portions over 7 days from 2026-12-14\nFrom stock: 6 portions\n"),
+        "{plan}"
+    );
+    assert!(plan.contains("chili  2026-12-14  1"), "{plan}");
 }

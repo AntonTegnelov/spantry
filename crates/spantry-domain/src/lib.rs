@@ -3,5 +3,6 @@
 pub mod conversion;
 pub mod expiry;
 pub mod inventory;
+pub mod kitchen;
 pub mod quantity;
 pub mod recipe;

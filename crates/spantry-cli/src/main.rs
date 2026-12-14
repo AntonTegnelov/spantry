@@ -4,12 +4,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 mod inventory;
+mod kitchen;
 mod recipes;
 mod render;
 
 use chrono::{Local, NaiveDate};
 use clap::{Parser, Subcommand};
 use spantry_domain::inventory::{Clock, Inventory};
+use spantry_domain::kitchen::Kitchen;
 use spantry_domain::recipe::Cookbook;
 use spantry_sqlite::SqliteStore;
 
@@ -35,6 +37,12 @@ enum Command {
     /// The batch dishes in regular use.
     #[command(subcommand)]
     Rotation(recipes::RotationCommand),
+    /// Record that a dish was cooked today: takes its ingredients from stock
+    /// and stores the portions.
+    Cook(kitchen::CookArgs),
+    /// Plan which batch dishes to cook for the coming days.
+    #[command(subcommand)]
+    Plan(kitchen::PlanCommand),
 }
 
 struct SystemClock;
@@ -83,7 +91,17 @@ fn run(cli: Cli) -> Result<String, Failure> {
             inventory::execute(&Inventory::new(&store, SystemClock), command)
         }
         Command::Recipe(command) => recipes::execute_recipe(&Cookbook::new(&store), command),
-        Command::Rotation(command) => recipes::execute_rotation(&Cookbook::new(&store), command),
+        Command::Rotation(command) => recipes::execute_rotation(
+            &Cookbook::new(&store),
+            &Kitchen::new(&store, SystemClock),
+            command,
+        ),
+        Command::Cook(args) => kitchen::execute_cook(&Kitchen::new(&store, SystemClock), &args),
+        Command::Plan(command) => kitchen::execute_plan(
+            &Kitchen::new(&store, SystemClock),
+            SystemClock.today(),
+            &command,
+        ),
     }
 }
 

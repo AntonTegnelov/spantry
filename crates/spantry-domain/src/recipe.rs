@@ -229,7 +229,8 @@ pub trait RecipeStore {
     /// [`StoreError`] when the store cannot be written.
     fn insert_recipe(&self, recipe: &Recipe) -> Result<(), StoreError>;
 
-    /// Removes a recipe, and with it its place in the rotation.
+    /// Removes a recipe, and with it its place in the rotation and its
+    /// dishes in the current plan. Records of past cooking stay.
     ///
     /// # Errors
     /// [`StoreError`] when the store cannot be written.
