@@ -41,6 +41,10 @@ A plan meets a demand of portions over some days (`spantry plan new --portions 1
 
 The shopping list (`spantry shop`) is what the dishes of the current plan that are not cooked yet need beyond the stock. Each dish, in cooking order, claims stock that is still good on its cooking day, converted to the recipe's unit, so stock shared by two dishes counts once. The rest is summed per product and unit and grouped by category. Stock held only in a unit without a conversion is flagged instead of counted.
 
+### HTTP API
+
+`spantry serve` exposes the same capabilities as a JSON API (crate `spantry-http`), the surface the integrations build on. Requests and responses carry amounts, places and dates in the text forms the CLI uses ("500 g", "fridge", "2026-12-24"), so the domain has no serialization code. A user error is a 400 with the reason, an unknown item, recipe or plan a 404, and a store failure a 500 that is logged but not described to the client. One store serves one request at a time.
+
 ### Storage and hosting
 
 Single user, single home: SQLite in one file, accessed through a repository trait so tests use the real schema on a temporary database. One server process owns the database; the CLI calls the domain directly through the same composition root.
@@ -63,8 +67,8 @@ Each external system gets a trait in the domain, named for its intent, with the 
 crates/
   spantry-domain/   types, rules, planning; traits for every external system
   spantry-sqlite/   Store implementation and migrations
-  spantry-cli/      clap binary; composition root for local use
-  spantry-server/   axum HTTP API; composition root for the running service (from step 5)
+  spantry-http/     axum JSON API, a thin surface like the CLI
+  spantry-cli/      clap binary and composition root; `spantry serve` runs the API
 ```
 
 Further adapter crates (vision model, ICA, Athenus, MCP) are added when their step starts, not before.
@@ -79,9 +83,9 @@ Further adapter crates (vision model, ICA, Athenus, MCP) are added when their st
 
 Each step is a usable vertical slice, verified and merged before the next starts.
 
-### 5. HTTP API and deployment
+### 5. Deployment
 
-The same capabilities over HTTP, run as a service in the home. This is the surface the integrations in the following steps build on.
+Run `spantry serve` as a service on a machine in the home, with the database backed up. The API has no authentication of its own, so it listens on localhost unless the hosting decision says otherwise.
 
 ### 6. Ingress from purchases
 
@@ -102,4 +106,4 @@ An MCP server over the same domain entry points, so an agent can read the invent
 ## Open questions
 
 - Athenus: what its API looks like and how it represents meals and guests. Settled at the start of step 7, together with the Athenus side.
-- Hosting: which machine in the home runs the server. Settled at the start of step 5.
+- Hosting: which machine in the home runs the server, and whether the API needs authentication there. Settled at the start of step 5.

@@ -24,4 +24,15 @@ spantry shop
 spantry cook chili --freeze 4
 ```
 
+The same capabilities are available as a JSON API:
+
+```
+spantry serve --listen 127.0.0.1:7878
+curl -X POST localhost:7878/items -H 'content-type: application/json' \
+  -d '{"product": "mjölk", "quantity": "1,5 l", "category": "dairy"}'
+curl localhost:7878/shopping-list
+```
+
+The routes are listed in `crates/spantry-http/src/routes.rs`.
+
 `spantry --help` lists every command. The database lives in the XDG data directory unless `--db` or `SPANTRY_DB` points elsewhere.
