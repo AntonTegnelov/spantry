@@ -237,3 +237,25 @@ async fn a_request_the_api_cannot_read_is_a_bad_request_in_the_error_shape() {
         assert!(body["error"].is_string(), "{body}");
     }
 }
+
+#[tokio::test]
+async fn refusals_do_not_tell_api_clients_to_run_cli_commands() {
+    let api = api();
+
+    let (_, plan) = call(&api, Method::GET, "/plan", None).await;
+    let (_, new_plan) = call(&api, Method::POST, "/plan", Some(json!({"portions": 4}))).await;
+    let (_, item) = call(
+        &api,
+        Method::POST,
+        "/items",
+        Some(json!({"product": "ost", "quantity": "1 st", "category": "dry goods"})),
+    )
+    .await;
+
+    for body in [plan, new_plan, item] {
+        assert!(
+            !body["error"].as_str().unwrap().contains("spantry "),
+            "{body}"
+        );
+    }
+}

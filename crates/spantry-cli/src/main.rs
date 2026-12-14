@@ -67,9 +67,34 @@ impl Clock for SystemClock {
 #[derive(Debug)]
 pub struct Failure(String);
 
-impl<E: std::error::Error> From<E> for Failure {
+impl<E: std::error::Error + 'static> From<E> for Failure {
     fn from(error: E) -> Self {
-        Failure(error.to_string())
+        match hint(&error) {
+            Some(command) => Failure(format!("{error}; {command}")),
+            None => Failure(error.to_string()),
+        }
+    }
+}
+
+/// The command that fixes a refusal, for the refusals the user fixes by
+/// running one.
+fn hint(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
+    use spantry_domain::inventory::InventoryError;
+    use spantry_domain::kitchen::KitchenError;
+
+    let inventory = match error.downcast_ref::<KitchenError>() {
+        Some(KitchenError::NoPlan) => return Some("make one with `spantry plan new --portions N`"),
+        Some(KitchenError::EmptyRotation) => {
+            return Some("add a dish with `spantry rotation add`");
+        }
+        Some(KitchenError::Inventory(inventory)) => Some(inventory),
+        _ => error.downcast_ref::<InventoryError>(),
+    };
+    match inventory {
+        Some(InventoryError::MissingShelfLife { .. }) => {
+            Some("add one with `spantry shelf-life set`")
+        }
+        _ => None,
     }
 }
 

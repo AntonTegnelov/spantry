@@ -170,9 +170,9 @@ pub enum KitchenError {
     NotACookedProduct(ProductName),
     #[error("plan at least one day")]
     NoDays,
-    #[error("there is no plan to shop for; make one with `spantry plan new`")]
+    #[error("there is no plan yet")]
     NoPlan,
-    #[error("there are no dishes in the rotation to cook; add one with `spantry rotation add`")]
+    #[error("there are no dishes in the rotation to cook")]
     EmptyRotation,
     #[error("{0} is too large to work with")]
     TooLarge(&'static str),

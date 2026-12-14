@@ -261,3 +261,25 @@ fn the_shopping_list_groups_what_the_plan_still_needs() {
         "meat\n  300 g köttfärs\n(no category)\n  5 ml spiskummin\n"
     );
 }
+
+#[test]
+fn a_refusal_the_user_can_fix_says_which_command_fixes_it() {
+    let database = Database::new("hints");
+
+    let shop = spantry(&database, &["shop"]);
+    let plan = spantry(&database, &["plan", "new", "--portions", "4"]);
+    let add = spantry(&database, &["add", "ost", "1 st", "-c", "dry goods"]);
+
+    assert!(
+        String::from_utf8_lossy(&shop.stderr).contains("`spantry plan new --portions N`"),
+        "{shop:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&plan.stderr).contains("`spantry rotation add`"),
+        "{plan:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&add.stderr).contains("`spantry shelf-life set`"),
+        "{add:?}"
+    );
+}
