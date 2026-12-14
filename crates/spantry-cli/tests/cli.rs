@@ -283,3 +283,28 @@ fn a_refusal_the_user_can_fix_says_which_command_fixes_it() {
         "{add:?}"
     );
 }
+
+#[test]
+fn eating_and_taking_out_by_name_works_on_the_soonest_expiring_item() {
+    let database = Database::new("by-name");
+    stdout(&spantry(
+        &database,
+        &["add", "chili", "3 st", "-c", "cooked"],
+    ));
+    stdout(&spantry(
+        &database,
+        &["add", "smör", "500 g", "-c", "dairy", "--in", "freezer"],
+    ));
+
+    let ate = stdout(&spantry(&database, &["ate", "chili"]));
+    let took = stdout(&spantry(
+        &database,
+        &["took-out", "smör", "--from", "freezer"],
+    ));
+
+    assert!(
+        ate.starts_with("Left: #1 chili (2 st) in the fridge"),
+        "{ate}"
+    );
+    assert_eq!(took, "Took out #2 smör (500 g) from the freezer\n");
+}

@@ -15,6 +15,8 @@ spantry add mjölk "1,5 l" --category dairy --best-before 2026-12-20
 spantry add köttfärs 500g --category meat --in frys
 spantry list
 spantry eat 1 "2 dl"
+spantry ate chili
+spantry took-out smör --from freezer
 spantry shelf-life list
 spantry conversion set ägg "1 st" "60 g"
 spantry recipe add chili -p 6 -t batch -i "500 g köttfärs" -i "2 st gul lök" -i "½ tsk salt"

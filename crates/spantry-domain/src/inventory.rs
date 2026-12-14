@@ -7,7 +7,7 @@ use chrono::NaiveDate;
 
 use crate::conversion::{Conversion, ConversionError, convert};
 use crate::expiry::{ExpiryError, Location, ShelfLifeDays, StorageFacts, expires_on};
-use crate::quantity::{Quantity, QuantityError};
+use crate::quantity::{Dimension, Quantity, QuantityError};
 
 /// The current date, as the household sees it.
 pub trait Clock {
@@ -189,9 +189,11 @@ pub trait Store {
     /// [`StoreError`] when the store cannot be written.
     fn update_item(&self, item: &Item) -> Result<(), StoreError>;
 
+    /// Removes an item and says whether there was one to remove.
+    ///
     /// # Errors
     /// [`StoreError`] when the store cannot be written.
-    fn remove_item(&self, id: ItemId) -> Result<(), StoreError>;
+    fn remove_item(&self, id: ItemId) -> Result<bool, StoreError>;
 
     /// The conversions known for one product.
     ///
@@ -248,7 +250,7 @@ impl<S: Store + ?Sized> Store for &S {
     fn update_item(&self, item: &Item) -> Result<(), StoreError> {
         (**self).update_item(item)
     }
-    fn remove_item(&self, id: ItemId) -> Result<(), StoreError> {
+    fn remove_item(&self, id: ItemId) -> Result<bool, StoreError> {
         (**self).remove_item(id)
     }
     fn conversions(&self, product: &ProductName) -> Result<Vec<Conversion>, StoreError> {
@@ -265,6 +267,18 @@ impl<S: Store + ?Sized> Store for &S {
         (**self).set_conversion(product, conversion)
     }
 }
+
+/// Why part of an amount could not be taken from stock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingReason {
+    /// There was not enough of the product in stock.
+    NotInStock,
+    /// The product is stored in a unit the amount cannot be converted to.
+    NoConversion,
+}
+
+/// One portion: what eating a product means when no amount is given.
+pub const PORTION: Quantity = Quantity::from_thousandths(Dimension::Count, 1000);
 
 /// Why an inventory operation was refused.
 #[derive(Debug, thiserror::Error)]
@@ -297,6 +311,25 @@ pub enum InventoryError {
     },
     #[error("taking nothing from item {0} changes nothing")]
     NothingTaken(ItemId),
+    #[error(
+        "not enough {product} is stored: {short} short{}",
+        if *.reason == MissingReason::NoConversion { " (some is stored in a unit with no conversion)" } else { "" }
+    )]
+    NotEnoughStored {
+        product: ProductName,
+        short: Quantity,
+        reason: MissingReason,
+    },
+    #[error("a portion of {0} has no size; add a conversion from 1 st, or give the amount")]
+    NoPortionSize(ProductName),
+    #[error(
+        "no {product} is stored{}",
+        .location.map_or(String::new(), |location| format!(" in the {location}"))
+    )]
+    NoneStored {
+        product: ProductName,
+        location: Option<Location>,
+    },
     #[error("no item with id {0}")]
     ItemNotFound(ItemId),
     #[error("item {0} is already opened")]
@@ -467,7 +500,7 @@ impl<S: Store, C: Clock> Inventory<S, C> {
             None => Quantity::from_thousandths(item.quantity.dimension(), 0),
         };
         if remaining.is_zero() {
-            self.store.remove_item(id)?;
+            self.remove(id)?;
             return Ok(Consumed::Finished(item));
         }
         item.quantity = remaining;
@@ -475,6 +508,140 @@ impl<S: Store, C: Clock> Inventory<S, C> {
             item.facts.opened_on = Some(self.clock.today());
         }
         self.save(item).map(Consumed::Remaining)
+    }
+
+    /// Eats or uses `quantity` of a product, one [`PORTION`] when `None`,
+    /// from its items soonest expiry first and through its conversions.
+    /// Returns what is left of the product, soonest expiry first.
+    ///
+    /// # Errors
+    /// [`InventoryError::NoneStored`] when none of the product is stored,
+    /// [`InventoryError::NotEnoughStored`], with nothing changed, when the
+    /// stock does not hold that much, [`InventoryError::NoPortionSize`]
+    /// when no amount is given and the product is not kept in portions; a missing shelf life for an item that
+    /// gets opened; or a store failure.
+    pub fn eat_product(
+        &self,
+        product: &ProductName,
+        quantity: Option<Quantity>,
+    ) -> Result<Vec<ItemView>, InventoryError> {
+        self.store.atomically(|| {
+            if !self
+                .list()?
+                .iter()
+                .any(|view| &view.item.product == product)
+            {
+                return Err(InventoryError::NoneStored {
+                    product: product.clone(),
+                    location: None,
+                });
+            }
+            if let Some((short, reason)) = self.take(product, quantity.unwrap_or(PORTION))? {
+                if quantity.is_none() && reason == MissingReason::NoConversion {
+                    return Err(InventoryError::NoPortionSize(product.clone()));
+                }
+                return Err(InventoryError::NotEnoughStored {
+                    product: product.clone(),
+                    short,
+                    reason,
+                });
+            }
+            Ok(self
+                .list()?
+                .into_iter()
+                .filter(|view| &view.item.product == product)
+                .collect())
+        })
+    }
+
+    /// Removes the soonest-expiring whole item of a product, from
+    /// `location` when one is given, and returns it.
+    ///
+    /// # Errors
+    /// [`InventoryError::NoneStored`] when there is no such item, or a store
+    /// failure.
+    pub fn take_out(
+        &self,
+        product: &ProductName,
+        location: Option<Location>,
+    ) -> Result<Item, InventoryError> {
+        self.store.atomically(|| {
+            let view = self
+                .list()?
+                .into_iter()
+                .find(|view| {
+                    &view.item.product == product
+                        && location.is_none_or(|location| view.item.facts.location == location)
+                })
+                .ok_or_else(|| InventoryError::NoneStored {
+                    product: product.clone(),
+                    location,
+                })?;
+            self.remove(view.item.id)?;
+            Ok(view.item)
+        })
+    }
+
+    /// Takes `needed` of `product` from its items, soonest expiry first and
+    /// through its conversions, and returns what could not be taken and why.
+    /// Callers that must take all or nothing run it inside
+    /// [`Store::atomically`].
+    ///
+    /// # Errors
+    /// A conversion that overflows, a missing shelf life for an item that
+    /// gets opened, or a store failure.
+    pub fn take(
+        &self,
+        product: &ProductName,
+        needed: Quantity,
+    ) -> Result<Option<(Quantity, MissingReason)>, InventoryError> {
+        let conversions = self.store.conversions(product)?;
+        let conversion_error = |source| InventoryError::Conversion {
+            product: product.clone(),
+            source,
+        };
+        let mut remaining = needed;
+        let mut unconvertible = false;
+        for view in self.list()? {
+            if remaining.is_zero() {
+                break;
+            }
+            if &view.item.product != product {
+                continue;
+            }
+            let held = view.item.quantity;
+            let wanted = match convert(remaining, held.dimension(), &conversions) {
+                Ok(wanted) => wanted,
+                Err(ConversionError::Missing { .. }) => {
+                    unconvertible = true;
+                    continue;
+                }
+                Err(other) => return Err(conversion_error(other)),
+            };
+            if wanted.is_zero() {
+                // Less than a thousandth of the unit the stock is kept in:
+                // too little to take from it, and too little to be missing.
+                remaining = wanted;
+                break;
+            }
+            let taken = if wanted.thousandths() <= held.thousandths() {
+                wanted
+            } else {
+                held
+            };
+            self.consume(view.item.id, Some(taken))?;
+            let left = wanted.checked_sub(taken)?;
+            remaining =
+                convert(left, needed.dimension(), &conversions).map_err(conversion_error)?;
+        }
+        Ok((!remaining.is_zero()).then_some((
+            remaining,
+            if unconvertible {
+                MissingReason::NoConversion
+            } else {
+                MissingReason::NotInStock
+            },
+        )))
     }
 
     /// What is left of `item` after taking `taken`, comparing in the unit
@@ -540,8 +707,18 @@ impl<S: Store, C: Clock> Inventory<S, C> {
     /// [`InventoryError::ItemNotFound`] or a store failure.
     pub fn discard(&self, id: ItemId) -> Result<Item, InventoryError> {
         let item = self.find(id)?;
-        self.store.remove_item(id)?;
+        self.remove(id)?;
         Ok(item)
+    }
+
+    /// Removes an item, refusing when it is already gone, such as when
+    /// another process removed it between our read and this write.
+    fn remove(&self, id: ItemId) -> Result<(), InventoryError> {
+        if self.store.remove_item(id)? {
+            Ok(())
+        } else {
+            Err(InventoryError::ItemNotFound(id))
+        }
     }
 
     /// The shelf-life table.

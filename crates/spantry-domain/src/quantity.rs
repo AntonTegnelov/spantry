@@ -116,7 +116,7 @@ pub enum QuantityError {
 impl Quantity {
     /// A quantity of `thousandths` thousandths of the base unit of `dimension`.
     #[must_use]
-    pub fn from_thousandths(dimension: Dimension, thousandths: u64) -> Self {
+    pub const fn from_thousandths(dimension: Dimension, thousandths: u64) -> Self {
         Quantity {
             dimension,
             thousandths,

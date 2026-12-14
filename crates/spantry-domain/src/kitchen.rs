@@ -7,6 +7,7 @@ use chrono::{Days, NaiveDate};
 
 use crate::conversion::{Conversion, ConversionError, convert};
 use crate::expiry::Location;
+pub use crate::inventory::MissingReason;
 use crate::inventory::{
     AddItem, Category, Clock, Inventory, InventoryError, ItemId, ItemView, ProductName, Store,
     StoreError,
@@ -108,15 +109,6 @@ pub struct CookRequest {
     pub batches: u32,
     /// How many of the portions go into the freezer; the rest go into the fridge.
     pub freeze: u32,
-}
-
-/// Why part of an ingredient could not be taken from stock.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MissingReason {
-    /// There was not enough of the product in stock.
-    NotInStock,
-    /// The product is stored in a unit the ingredient cannot be converted to.
-    NoConversion,
 }
 
 /// The part of an ingredient that was not taken from stock.
@@ -250,7 +242,13 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
                     1,
                     ingredient.quantity.dimension(),
                 )?;
-                missing.extend(self.take_from_stock(&ingredient.product, needed)?);
+                missing.extend(self.inventory().take(&ingredient.product, needed)?.map(
+                    |(quantity, reason)| Missing {
+                        product: ingredient.product.clone(),
+                        quantity,
+                        reason,
+                    },
+                ));
             }
 
             let mut stored = Vec::new();
@@ -297,69 +295,6 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
                 stored,
             })
         })
-    }
-
-    /// Takes `needed` of `product` from stock, soonest expiry first, and
-    /// returns what could not be taken.
-    fn take_from_stock(
-        &self,
-        product: &ProductName,
-        needed: Quantity,
-    ) -> Result<Option<Missing>, KitchenError> {
-        let conversions = self.store.conversions(product)?;
-        let mut remaining = needed;
-        let mut unconvertible = false;
-        for view in self.inventory().list()? {
-            if remaining.is_zero() {
-                break;
-            }
-            if &view.item.product != product {
-                continue;
-            }
-            let held = view.item.quantity;
-            let wanted = match convert(remaining, held.dimension(), &conversions) {
-                Ok(wanted) => wanted,
-                Err(ConversionError::Missing { .. }) => {
-                    unconvertible = true;
-                    continue;
-                }
-                Err(other) => {
-                    return Err(InventoryError::Conversion {
-                        product: product.clone(),
-                        source: other,
-                    }
-                    .into());
-                }
-            };
-            if wanted.is_zero() {
-                // Less than a thousandth of the unit the stock is kept in:
-                // too little to take from it, and too little to be missing.
-                remaining = wanted;
-                break;
-            }
-            let taken = if wanted.thousandths() <= held.thousandths() {
-                wanted
-            } else {
-                held
-            };
-            self.inventory().consume(view.item.id, Some(taken))?;
-            let left = wanted.checked_sub(taken)?;
-            remaining = convert(left, needed.dimension(), &conversions).map_err(|source| {
-                InventoryError::Conversion {
-                    product: product.clone(),
-                    source,
-                }
-            })?;
-        }
-        Ok((!remaining.is_zero()).then(|| Missing {
-            product: product.clone(),
-            quantity: remaining,
-            reason: if unconvertible {
-                MissingReason::NoConversion
-            } else {
-                MissingReason::NotInStock
-            },
-        }))
     }
 
     /// The dishes in the rotation with the day each was last cooked, ordered by name.

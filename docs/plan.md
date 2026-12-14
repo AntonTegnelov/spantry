@@ -97,7 +97,7 @@ Read meal demand from the calendar (workdays, evenings away, guests) instead of 
 
 ### 8. Speech and sensors
 
-Spantry exposes "took X out" and "ate a portion of Y" as plain domain commands. The home speech system is a client of the HTTP API; door sensors via Home Assistant mark the start of a removal. Spantry does not do speech recognition itself.
+The domain commands exist: `spantry ate <product> [amount]` (`POST /products/{name}/eat`) eats one portion, or the amount given, from the product's items soonest expiry first, and refuses with nothing changed when the stock holds less. `spantry took-out <product> [--from place]` (`POST /products/{name}/take-out`) removes the soonest-expiring whole item. What remains is on the other side: the home speech system calls these routes, and door sensors via Home Assistant mark the start of a removal. Spantry does not do speech recognition itself.
 
 ### 9. Agents
 
