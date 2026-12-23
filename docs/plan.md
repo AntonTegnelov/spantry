@@ -6,7 +6,7 @@ How Spantry gets built, in Rust, from an empty repository. The goals are in [vis
 
 ### One domain, thin surfaces
 
-All logic lives in one domain crate. Every surface (the CLI, the HTTP API that Athenus and Home Assistant call, and later an MCP server for agents) is a thin layer that parses input, calls one domain entry point and renders the result. A capability is finished when both the CLI and the HTTP API can drive it.
+All logic lives in one domain crate. Every surface (the CLI, the HTTP API that Home Assistant and the speech system call, and later an MCP server for agents) is a thin layer that parses input, calls one domain entry point and renders the result. A capability is finished when both the CLI and the HTTP API can drive it.
 
 ### Most consumption is known from the plan
 
@@ -58,7 +58,7 @@ Each external system gets a trait in the domain, named for its intent, with the 
 | `Store` (inventory, recipes, plans) | SQLite | |
 | `ReceiptReader` (photo to purchased lines) | Vision model from a large provider | |
 | `PurchaseSource` (pull recent purchases) | ICA, unofficial | Other chains if they open up |
-| `Calendar` (meal demand in, cooking sessions out) | Athenus | |
+| `Calendar` (meal demand in, cooking tasks and menus out) | Athenus | |
 | `Clock` | System clock | Fixed clock in tests |
 
 ### Crate layout
@@ -93,7 +93,7 @@ Receipt photos through a vision model (works for every store, including paper IC
 
 ### 7. Athenus integration
 
-Read meal demand from the calendar (workdays, evenings away, guests) instead of entering it by hand, and write cooking sessions back as events. Dinner parties: a menu in Spantry linked to the Athenus event, so opening the event shows the plan. Needs the Athenus API contract agreed first, in both repositories; [athenus-contract.md](athenus-contract.md) is the Spantry side's proposal.
+Read meal demand from the Athenus meals feed (workdays, evenings away, guests) instead of entering it by hand, and write cooking back as flexible tasks. Dinner parties: a menu in Spantry, written to Athenus on the party's event. Spantry calls Athenus and never the reverse. Needs the Athenus API contract agreed first, in both repositories; [athenus-contract.md](athenus-contract.md) is the Spantry side's proposal.
 
 ### 8. Speech and sensors
 
@@ -107,6 +107,6 @@ For ordering, a survey in December 2026 found no Swedish grocer that lets softwa
 
 ## Open questions
 
-- Athenus: what its API looks like and how it represents meals and guests. Settled at the start of step 7, together with the Athenus side.
+- Athenus: the open questions at the end of [athenus-contract.md](athenus-contract.md). Settled at the start of step 7, together with the Athenus side.
 - Ordering: whether the home is inside Mathem's delivery area; whether the agent talks to Mathem directly with Spantry only supplying the shopping list, or Spantry gets a `GroceryOrder` trait and keeps the product mapping itself. Settled at the start of step 9.
 - Hosting: which machine in the home runs the server, and whether the API needs authentication there. Settled at the start of step 5.
