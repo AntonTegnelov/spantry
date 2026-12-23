@@ -17,7 +17,7 @@ Athenus is the owner's calendar app. The boundary between the two:
 - **Athenus owns time and demand:** who is home, which meals are needed, when there is a dinner party.
 - **Spantry owns food:** inventory, recipes, the rotation of batch dishes, the meal plan and the shopping list.
 
-Spantry reads the calendar to work out demand and writes cooking sessions back to it as calendar events. The integration is deep in both directions. For example, Athenus knows a dinner party is coming and works out the plan with Spantry's help, and opening that event in the calendar shows what the idea for the dinner is.
+Spantry reads the calendar to work out demand and writes cooking back to it as tasks. The integration is deep, but the calls go one way, from Spantry to Athenus, so a compromised app reaches as little of the other as possible. For example, Athenus knows a dinner party is coming, Spantry plans its menu, and opening that event in the calendar shows what the idea for the dinner is.
 
 ## Inventory
 

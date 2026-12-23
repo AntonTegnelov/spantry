@@ -26,7 +26,7 @@ The worst a compromised Spantry can do to Athenus, through the token:
 - flood its own calendar with tasks that crowd the week Athenus plans around;
 - put misleading text in task titles and menus, which Anton reads;
 - withdraw its own items;
-- learn, from the feed, on which days nobody eats at home. Inside the feed's horizon, that says when the home is empty.
+- learn, from the feed, the household's daily schedule for the firm days: when meals are eaten, which lunches are packed (workdays), and which days nobody eats at home. Together these say when the home is empty.
 
 It cannot read, change or delete any other calendar, event or person in Athenus. What Athenus should do so that this stays the worst: cap the number and size of items per token, show integration text as plain text (no links or markup), let a flexible task never move a fixed event, keep the feed to the days ahead with no history, and remove a token's calendar at once when the token is revoked.
 
@@ -64,7 +64,7 @@ Spantry reads the feed when it makes a plan or shows one. It does not poll on a 
   - `away`: eaten elsewhere, no food needed;
   - `party`: a dinner party; `event` is an opaque id, stable for the life of the party.
 - `eaters` counts everyone eating that meal, guests included. Counts only: allergies or diets for a party are entered in Spantry with the menu, not taken from Athenus.
-- Every lunch and dinner from today to `firm_until` is in the feed, `away` ones too, so a missing meal is an error rather than "no demand".
+- Every lunch and dinner from the next meal not yet eaten to `firm_until` is in the feed, `away` ones too, so a missing meal is an error rather than "no demand". Dates and times are local time in Europe/Stockholm, for both sides.
 
 Athenus works out `kind` and `eaters` from what it knows (workdays, travel, guests). Spantry never sees the events behind them.
 
@@ -92,7 +92,7 @@ When a plan is saved, each planned cooking goes to Athenus through the integrati
 - `duration_minutes` is the hands-on time of the recipe times the batches. Spantry recipes do not carry a time yet; step 7 adds one.
 - `latest_by` is the `time` of the first meal the cooking feeds. `not_before` is optional: when ingredients still have to be bought, it is when the shopping is expected to be home.
 - When a cooking is done or drops out of the plan, Spantry withdraws its task.
-- Spantry syncs by sending its whole wanted set after every plan change and every cooking. A failed sync is finished by the next one.
+- Spantry syncs by sending its whole wanted set after every plan change and every cooking. The wanted set includes the party menus (section 3), so a sync reads the feed first; when the feed cannot be read, the sync is skipped rather than sent without the parties. A failed or skipped sync is finished by the next one.
 
 That last point needs one thing from Athenus: either the ingest call replaces the whole set of items in the token's calendar, or the token can list the keys it has written. With neither, Spantry would have to keep its own record of what Athenus holds, which drifts. A full replace is the simpler of the two.
 
