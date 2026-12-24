@@ -21,4 +21,11 @@ jobs:
           cache-bin: "false"
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      # The runner's /tmp is on a busy disk, where one SQLite commit can take
+      # longer than the 5 seconds another connection waits for it. /dev/shm is
+      # shared with other repositories' users, hence a private folder.
+      - run: |
+          export TMPDIR="/dev/shm/$(id -un)-tests"
+          rm -rf "$TMPDIR"
+          mkdir -m 700 "$TMPDIR"
+          cargo test --workspace --locked
