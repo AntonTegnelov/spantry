@@ -332,3 +332,44 @@ async fn a_misspelled_field_is_refused_instead_of_ignored() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(items[0]["quantity"], "4 st");
 }
+
+#[tokio::test]
+async fn cooking_reports_the_byproducts_it_stored() {
+    let api = api();
+    let (_, recipe) = call(
+        &api,
+        Method::POST,
+        "/recipes",
+        Some(json!({
+            "name": "bacon och ägg", "portions": 2, "tags": ["solo"],
+            "ingredients": ["140 g bacon"], "byproducts": ["½ dl baconfett (condiments)"]
+        })),
+    )
+    .await;
+    let (refused, _) = call(
+        &api,
+        Method::POST,
+        "/recipes",
+        Some(json!({
+            "name": "stekt fläsk", "portions": 2, "tags": ["solo"],
+            "ingredients": ["300 g fläsk"], "byproducts": ["½ dl fläskfett (fett)"]
+        })),
+    )
+    .await;
+
+    let (_, cooked) = call(
+        &api,
+        Method::POST,
+        "/cook",
+        Some(json!({"recipe": "bacon och ägg"})),
+    )
+    .await;
+
+    assert_eq!(
+        recipe["byproducts"],
+        json!([{"product": "baconfett", "quantity": "50 ml", "category": "condiments"}])
+    );
+    assert_eq!(refused, StatusCode::BAD_REQUEST);
+    assert_eq!(cooked["byproducts"][0]["item"]["product"], "baconfett");
+    assert_eq!(cooked["byproducts"][0]["used_in"], json!([]));
+}

@@ -11,7 +11,7 @@ use spantry_domain::expiry::UnknownLocation;
 use spantry_domain::inventory::{EmptyName, InventoryError, StoreError};
 use spantry_domain::kitchen::KitchenError;
 use spantry_domain::quantity::QuantityError;
-use spantry_domain::recipe::{IngredientError, RecipeError, UnknownTag};
+use spantry_domain::recipe::{ByproductError, IngredientError, RecipeError, UnknownTag};
 
 /// A response with a status and a message for the client. Store failures
 /// are logged in full and reported only as an internal error.
@@ -78,6 +78,7 @@ impl From<RecipeError> for ApiError {
     fn from(error: RecipeError) -> Self {
         match error {
             RecipeError::Store(store) => ApiError::store(&store),
+            RecipeError::Inventory(inventory) => inventory.into(),
             RecipeError::NotFound(_) => ApiError::not_found(&error),
             other => ApiError::bad_request(&other),
         }
@@ -148,5 +149,6 @@ bad_request_from!(
     EmptyName,
     UnknownLocation,
     UnknownTag,
-    IngredientError
+    IngredientError,
+    ByproductError
 );

@@ -308,3 +308,32 @@ fn eating_and_taking_out_by_name_works_on_the_soonest_expiring_item() {
     );
     assert_eq!(took, "Took out #2 smör (500 g) from the freezer\n");
 }
+
+#[test]
+fn cooking_says_what_is_left_over_and_where_it_is_used() {
+    let database = Database::new("byproduct");
+    let add = |name: &str, ingredient: &str, byproduct: &[&str]| {
+        let recipe = [
+            "recipe", "add", name, "-p", "2", "-t", "solo", "-i", ingredient,
+        ];
+        stdout(&spantry(&database, &[&recipe, byproduct].concat()))
+    };
+    let added = add(
+        "bacon",
+        "140 g sidfläsk",
+        &["-b", "½ dl baconfett (condiments)"],
+    );
+    add("stekt potatis", "1 msk baconfett", &[]);
+
+    let cooked = stdout(&spantry(&database, &["cook", "bacon"]));
+
+    assert!(
+        added.ends_with("Leaves behind:\n  50 ml baconfett (condiments)\n"),
+        "{added}"
+    );
+    assert!(
+        cooked.contains("Left over:\n  #2 50 ml baconfett in the fridge, expires "),
+        "{cooked}"
+    );
+    assert!(cooked.contains("; use it in stekt potatis\n"), "{cooked}");
+}

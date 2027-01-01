@@ -793,6 +793,33 @@ impl<S: Store, C: Clock> Inventory<S, C> {
     }
 }
 
+/// Checks that an unopened item of `category` can be stored in `location`.
+///
+/// # Errors
+/// [`InventoryError::UnknownCategory`] or [`InventoryError::MissingShelfLife`].
+pub(crate) fn check_keeps(
+    category: &Category,
+    location: Location,
+    shelf_lives: &[ShelfLife],
+) -> Result<(), InventoryError> {
+    let mut of_category = shelf_lives
+        .iter()
+        .filter(|row| &row.category == category)
+        .peekable();
+    if of_category.peek().is_none() {
+        return Err(unknown_category(category.clone(), shelf_lives));
+    }
+    if of_category.any(|row| row.location == location && !row.opened) {
+        Ok(())
+    } else {
+        Err(InventoryError::MissingShelfLife {
+            category: category.clone(),
+            location,
+            opened: false,
+        })
+    }
+}
+
 fn unknown_category(category: Category, shelf_lives: &[ShelfLife]) -> InventoryError {
     let mut known: Vec<&str> = shelf_lives
         .iter()

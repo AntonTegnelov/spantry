@@ -14,7 +14,7 @@ use spantry_domain::inventory::{
 };
 use spantry_domain::kitchen::{CookRequest, DEFAULT_PLAN_DAYS, Demand, Kitchen};
 use spantry_domain::quantity::Quantity;
-use spantry_domain::recipe::{Cookbook, Ingredient, Recipe, RecipeName, Tag};
+use spantry_domain::recipe::{Byproduct, Cookbook, Ingredient, Recipe, RecipeName, Tag};
 
 use crate::error::{Body, Params, Segment};
 use crate::json;
@@ -222,12 +222,18 @@ async fn add_recipe<S: Backend, C: Clock>(
         .iter()
         .map(|text| text.parse::<Ingredient>())
         .collect::<Result<Vec<_>, _>>()?;
+    let byproducts = request
+        .byproducts
+        .iter()
+        .map(|text| text.parse::<Byproduct>())
+        .collect::<Result<Vec<_>, _>>()?;
     let recipe = Recipe::new(
         RecipeName::new(&request.name)?,
         request.portions,
         tags,
         ingredients,
-    )?;
+    )?
+    .with_byproducts(byproducts)?;
     let store = app.store();
     let recipe = Cookbook::new(&*store).add(recipe)?;
     Ok((StatusCode::CREATED, Json((&recipe).into())))

@@ -71,6 +71,9 @@ pub struct AddRecipe {
     pub tags: Vec<String>,
     /// Each as the CLI takes it, such as "500 g köttfärs".
     pub ingredients: Vec<String>,
+    /// Each as the CLI takes it, such as "½ dl baconfett (condiments)".
+    #[serde(default)]
+    pub byproducts: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -204,11 +207,19 @@ pub struct IngredientJson {
 }
 
 #[derive(Serialize)]
+pub struct ByproductJson {
+    pub product: String,
+    pub quantity: String,
+    pub category: String,
+}
+
+#[derive(Serialize)]
 pub struct RecipeJson {
     pub name: String,
     pub portions: u32,
     pub tags: Vec<&'static str>,
     pub ingredients: Vec<IngredientJson>,
+    pub byproducts: Vec<ByproductJson>,
 }
 
 impl From<&Recipe> for RecipeJson {
@@ -223,6 +234,15 @@ impl From<&Recipe> for RecipeJson {
                 .map(|ingredient| IngredientJson {
                     product: ingredient.product.to_string(),
                     quantity: ingredient.quantity.to_string(),
+                })
+                .collect(),
+            byproducts: recipe
+                .byproducts()
+                .iter()
+                .map(|byproduct| ByproductJson {
+                    product: byproduct.product.to_string(),
+                    quantity: byproduct.quantity.to_string(),
+                    category: byproduct.category.to_string(),
                 })
                 .collect(),
         }
@@ -252,12 +272,20 @@ pub struct MissingJson {
 }
 
 #[derive(Serialize)]
+pub struct StoredByproductJson {
+    pub item: ItemJson,
+    /// The recipes that have it as an ingredient.
+    pub used_in: Vec<String>,
+}
+
+#[derive(Serialize)]
 pub struct CookedJson {
     pub recipe: String,
     pub cooked_on: NaiveDate,
     pub batches: u32,
     pub portions: u32,
     pub stored: Vec<ItemJson>,
+    pub byproducts: Vec<StoredByproductJson>,
     /// Ingredients that could not be taken from stock.
     pub missing: Vec<MissingJson>,
 }
@@ -270,6 +298,14 @@ impl From<&Cooked> for CookedJson {
             batches: cooked.session.batches,
             portions: cooked.session.portions,
             stored: cooked.stored.iter().map(ItemJson::from).collect(),
+            byproducts: cooked
+                .byproducts
+                .iter()
+                .map(|byproduct| StoredByproductJson {
+                    item: (&byproduct.view).into(),
+                    used_in: byproduct.used_in.iter().map(ToString::to_string).collect(),
+                })
+                .collect(),
             missing: cooked
                 .missing
                 .iter()

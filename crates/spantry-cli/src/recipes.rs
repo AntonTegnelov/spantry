@@ -3,7 +3,9 @@
 use std::fmt::Write;
 
 use clap::Subcommand;
-use spantry_domain::recipe::{Cookbook, Ingredient, Recipe, RecipeName, RecipeStore, Tag};
+use spantry_domain::recipe::{
+    Byproduct, Cookbook, Ingredient, Recipe, RecipeName, RecipeStore, Tag,
+};
 
 use spantry_domain::inventory::{Clock, Store};
 use spantry_domain::kitchen::{Kitchen, PlanStore};
@@ -27,6 +29,10 @@ pub enum RecipeCommand {
         /// One ingredient as an amount and a product, such as "½ tsk salt".
         #[arg(long = "ingredient", short, required = true)]
         ingredients: Vec<Ingredient>,
+        /// Something one batch leaves behind that is worth keeping, with its
+        /// category, such as "½ dl baconfett (condiments)".
+        #[arg(long = "byproduct", short)]
+        byproducts: Vec<Byproduct>,
     },
     /// List the recipes, or those with one tag.
     List {
@@ -49,7 +55,7 @@ pub enum RotationCommand {
     Remove { name: String },
 }
 
-pub fn execute_recipe<S: RecipeStore>(
+pub fn execute_recipe<S: Store + RecipeStore>(
     cookbook: &Cookbook<S>,
     command: RecipeCommand,
 ) -> Result<String, Failure> {
@@ -59,8 +65,10 @@ pub fn execute_recipe<S: RecipeStore>(
             portions,
             tags,
             ingredients,
+            byproducts,
         } => {
-            let recipe = Recipe::new(RecipeName::new(&name)?, portions, tags, ingredients)?;
+            let recipe = Recipe::new(RecipeName::new(&name)?, portions, tags, ingredients)?
+                .with_byproducts(byproducts)?;
             format!("Added {}", render_recipe(&cookbook.add(recipe)?))
         }
         RecipeCommand::List { tag } => render_recipes(&cookbook.list(tag)?),
@@ -110,6 +118,12 @@ fn render_recipe(recipe: &Recipe) -> String {
     );
     for ingredient in recipe.ingredients() {
         writeln!(output, "  {ingredient}").expect("writing to a String cannot fail");
+    }
+    if !recipe.byproducts().is_empty() {
+        output.push_str("Leaves behind:\n");
+        for byproduct in recipe.byproducts() {
+            writeln!(output, "  {byproduct}").expect("writing to a String cannot fail");
+        }
     }
     output
 }

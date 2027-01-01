@@ -429,3 +429,47 @@ fn a_removed_recipe_leaves_the_plan() {
         vec![]
     );
 }
+
+fn bacon_and_eggs(home: &Home) {
+    let recipe = Recipe::new(
+        name("bacon och ägg"),
+        2,
+        [Tag::Solo],
+        vec!["140 g bacon".parse().unwrap()],
+    )
+    .unwrap()
+    .with_byproducts(vec!["½ dl baconfett (condiments)".parse().unwrap()])
+    .unwrap();
+    Cookbook::new(&home.store).add(recipe).unwrap();
+}
+
+#[test]
+fn cooking_stores_the_byproducts_of_every_batch_and_names_the_recipes_that_use_them() {
+    let home = Home::new();
+    bacon_and_eggs(&home);
+    home.recipe("stekt potatis", 2, &["500 g potatis", "1 msk baconfett"]);
+
+    let cooked = home.kitchen().cook(&cook("bacon och ägg", 2, 0)).unwrap();
+
+    let [fat] = cooked.byproducts.as_slice() else {
+        panic!("expected one by-product: {:?}", cooked.byproducts);
+    };
+    assert_eq!(fat.view.item.category.as_str(), "condiments");
+    assert_eq!(fat.view.expires_on, date("2026-12-01") + Days::new(180));
+    assert_eq!(fat.used_in, [name("stekt potatis")]);
+    assert_eq!(
+        home.holding("baconfett"),
+        [(quantity("1 dl"), Location::Fridge)]
+    );
+}
+
+#[test]
+fn a_byproduct_already_stored_under_another_category_keeps_that_category() {
+    let home = Home::new();
+    bacon_and_eggs(&home);
+    home.stock("baconfett", "meat", "1 dl", None);
+
+    let cooked = home.kitchen().cook(&cook("bacon och ägg", 1, 0)).unwrap();
+
+    assert_eq!(cooked.byproducts[0].view.item.category.as_str(), "meat");
+}
