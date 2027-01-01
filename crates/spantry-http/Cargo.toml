@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "macros", "query", "tokio"] }
 chrono = { version = "0.4", default-features = false, features = ["serde"] }
+rmcp = { version = "3.17", default-features = false, features = ["base64", "macros", "server", "transport-streamable-http-server"] }
 serde = { version = "1.0.230", features = ["derive"] }
 spantry-domain = { path = "../spantry-domain" }
 tokio = { version = "1.54", features = ["macros", "net", "signal"] }

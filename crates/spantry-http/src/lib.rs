@@ -3,9 +3,12 @@
 //! Requests take amounts, places and dates in the same text forms the CLI
 //! accepts ("500 g", "fridge", "2026-12-24"), and responses render them the
 //! same way.
+//!
+//! `/mcp` offers a part of it to agents over the Model Context Protocol.
 
 mod error;
 mod json;
+mod mcp;
 mod routes;
 
 use std::sync::{Arc, Mutex};

@@ -373,3 +373,116 @@ async fn cooking_reports_the_byproducts_it_stored() {
     assert_eq!(cooked["byproducts"][0]["item"]["product"], "baconfett");
     assert_eq!(cooked["byproducts"][0]["used_in"], json!([]));
 }
+
+/// Sends one MCP request to the router, with `headers` beside the protocol's own.
+async fn mcp(
+    api: &Router,
+    method: &str,
+    params: Value,
+    headers: &[(&str, &str)],
+) -> (StatusCode, Value) {
+    let mut request = Request::post("/mcp")
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2025-06-18");
+    if !headers.iter().any(|(name, _)| *name == "host") {
+        request = request.header("host", "localhost:7878");
+    }
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let request = request.body(Body::from(body.to_string())).unwrap();
+    let response = api.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn tool(api: &Router, name: &str, arguments: Value) -> (bool, String) {
+    let params = json!({"name": name, "arguments": arguments});
+    let (_, reply) = mcp(api, "tools/call", params, &[]).await;
+    let result = &reply["result"];
+    (
+        result["isError"] == true,
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no text in {reply}"))
+            .to_owned(),
+    )
+}
+
+#[tokio::test]
+async fn an_agent_plans_from_the_recipes_and_reads_what_to_buy() {
+    let api = api();
+    call(
+        &api,
+        Method::POST,
+        "/recipes",
+        Some(json!({
+            "name": "Chili", "portions": 6, "tags": ["batch"], "ingredients": ["500 g köttfärs"]
+        })),
+    )
+    .await;
+    call(&api, Method::PUT, "/rotation/chili", None).await;
+
+    let (early, reason) = tool(&api, "shopping_list", json!({})).await;
+    let (refused, _) = tool(&api, "make_plan", json!({"portions": 6})).await;
+    let (_, list) = tool(&api, "shopping_list", json!({})).await;
+    let list: Value = serde_json::from_str(&list).unwrap();
+
+    assert_eq!((early, reason.as_str()), (true, "there is no plan yet"));
+    assert!(!refused);
+    assert_eq!(list["entries"][0]["product"], "köttfärs");
+    assert_eq!(list["entries"][0]["quantity"], "500 g");
+}
+
+#[tokio::test]
+async fn the_agents_tools_can_change_nothing_but_the_plan() {
+    let (_, reply) = mcp(&api(), "tools/list", json!({}), &[]).await;
+
+    let mut tools: Vec<(&str, bool)> = reply["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| {
+            (
+                tool["name"].as_str().unwrap(),
+                tool["annotations"]["readOnlyHint"] == true,
+            )
+        })
+        .collect();
+    tools.sort_unstable();
+    assert_eq!(
+        tools,
+        [
+            ("list_recipes", true),
+            ("list_stock", true),
+            ("make_plan", false),
+            ("shopping_list", true),
+            ("show_plan", true),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_web_page_cannot_reach_the_agents_tools() {
+    let api = api();
+
+    let (rebound, _) = mcp(&api, "tools/list", json!({}), &[("host", "evil.example")]).await;
+    let (from_page, _) = mcp(
+        &api,
+        "tools/list",
+        json!({}),
+        &[("origin", "https://evil.example")],
+    )
+    .await;
+
+    assert_eq!(
+        (rebound, from_page),
+        (StatusCode::FORBIDDEN, StatusCode::FORBIDDEN)
+    );
+}
