@@ -12,6 +12,7 @@ mod error;
 mod gate;
 mod json;
 mod mcp;
+mod receipts;
 mod routes;
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -20,15 +21,22 @@ use axum::Router;
 use spantry_domain::access::ClientStore;
 use spantry_domain::inventory::{Clock, Store};
 use spantry_domain::kitchen::PlanStore;
+use spantry_domain::receipt::{Lender, ReceiptReader, ReceiptStore};
 use spantry_domain::recipe::RecipeStore;
 use tokio::signal::unix::{SignalKind, signal};
 
 pub use error::ApiError;
 
 /// Everything the API needs from its store.
-pub trait Backend: Store + RecipeStore + PlanStore + ClientStore + Send + 'static {}
+pub trait Backend:
+    Store + RecipeStore + PlanStore + ClientStore + ReceiptStore + Send + 'static
+{
+}
 
-impl<T: Store + RecipeStore + PlanStore + ClientStore + Send + 'static> Backend for T {}
+impl<T> Backend for T where
+    T: Store + RecipeStore + PlanStore + ClientStore + ReceiptStore + Send + 'static
+{
+}
 
 /// The shared state of a running API: one store, used by one request at a
 /// time, and the clock. A panic while the store is in use ends the process
@@ -47,6 +55,14 @@ impl<S, C> App<S, C> {
     }
 }
 
+impl<S: Backend, C> Lender for App<S, C> {
+    type Store = S;
+
+    fn lend<T>(&self, work: impl FnOnce(&S) -> T) -> T {
+        work(&self.store())
+    }
+}
+
 /// Serves the API on `listener` until the process is interrupted, then
 /// finishes the requests in flight.
 ///
@@ -56,11 +72,12 @@ pub async fn serve<S: Backend, C: Clock + Send + Sync + 'static>(
     listener: tokio::net::TcpListener,
     store: S,
     clock: C,
+    reader: impl ReceiptReader + Send + Sync + 'static,
 ) -> std::io::Result<()> {
     if let Ok(address) = listener.local_addr() {
         tracing::info!(%address, "serving the Spantry API");
     }
-    axum::serve(listener, router(store, clock))
+    axum::serve(listener, router(store, clock, reader))
         .with_graceful_shutdown(stop_requested())
         .await
 }
@@ -92,10 +109,16 @@ async fn stop_requested() {
     }
 }
 
-/// The API's routes over `store`, with `clock` telling the date.
-pub fn router<S: Backend, C: Clock + Send + Sync + 'static>(store: S, clock: C) -> Router {
-    routes::routes(Arc::new(App {
+/// The API's routes over `store`, with `clock` telling the date and `reader`
+/// reading the photos of receipts.
+pub fn router<S: Backend, C: Clock + Send + Sync + 'static>(
+    store: S,
+    clock: C,
+    reader: impl ReceiptReader + Send + Sync + 'static,
+) -> Router {
+    let app = Arc::new(App {
         store: Mutex::new(store),
         clock,
-    }))
+    });
+    routes::routes(&app, receipts::routes(app.clone(), reader))
 }

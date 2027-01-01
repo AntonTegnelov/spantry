@@ -1,3 +1,5 @@
+use std::num::NonZeroU32;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
@@ -5,7 +7,10 @@ use chrono::NaiveDate;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use spantry_domain::access::{Access, ClientName, Clients};
-use spantry_domain::inventory::Clock;
+use spantry_domain::inventory::{Clock, ProductName};
+use spantry_domain::receipt::{
+    Care, Food, Ore, Photo, ReadLine, ReaderError, Reading, ReceiptReader, Vocabulary,
+};
 use spantry_sqlite::SqliteStore;
 use tower::ServiceExt;
 
@@ -14,6 +19,42 @@ struct FixedClock;
 impl Clock for FixedClock {
     fn today(&self) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 12, 1).unwrap()
+    }
+}
+
+/// Reads every photo as one bag and one pack of an unknown cheese.
+struct OneCheese;
+
+impl ReceiptReader for OneCheese {
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "the prepared answer is there at once"
+    )]
+    async fn read(&self, _: &Photo, _: &Vocabulary, _: Care) -> Result<Reading, ReaderError> {
+        let line = |printed: &str, price, food| ReadLine {
+            printed: printed.to_owned(),
+            price: Ore(price),
+            food,
+        };
+        Ok(Reading {
+            shop: None,
+            bought_at: None,
+            total: Ore(3290),
+            lines: vec![
+                line("PÅSE", 300, None),
+                line(
+                    "FETAOST",
+                    2990,
+                    Some(Food {
+                        product: ProductName::new("fetaost").unwrap(),
+                        category: None,
+                        count: NonZeroU32::MIN,
+                        pack: "150 g".parse().ok(),
+                        location: None,
+                    }),
+                ),
+            ],
+        })
     }
 }
 
@@ -29,7 +70,7 @@ fn api() -> Router {
         let name = ClientName::new(name).unwrap();
         clients.add(name, access, &FixedClock, entropy).unwrap();
     }
-    spantry_http::router(store, FixedClock)
+    spantry_http::router(store, FixedClock, OneCheese)
 }
 
 /// The `Authorization` header of the client added with `entropy`.
@@ -511,4 +552,49 @@ async fn an_agents_key_opens_only_the_agents_tools() {
 #[tokio::test]
 async fn the_health_check_needs_no_key() {
     assert_eq!(status(&api(), "/health", None).await, StatusCode::OK);
+}
+
+async fn send_photo(api: &Router, photo: &[u8]) -> (StatusCode, Value) {
+    let request = Request::post("/receipts")
+        .header("authorization", key(1))
+        .body(Body::from(photo.to_vec()))
+        .unwrap();
+    let response = api.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn a_receipt_is_taken_in_and_its_waiting_line_answered() {
+    let api = api();
+    let photo = [0xff, 0xd8, 0xff];
+
+    let (created, receipt) = send_photo(&api, &photo).await;
+    let (repeated, _) = send_photo(&api, &photo).await;
+    let (_, waiting) = call(&api, Method::GET, "/receipt-lines", None).await;
+    let id = &waiting[0]["id"];
+    let accept = format!("/receipt-lines/{id}/accept");
+    let (_, accepted) = call(
+        &api,
+        Method::POST,
+        &accept,
+        Some(json!({"category": "dairy"})),
+    )
+    .await;
+    let (_, items) = call(&api, Method::GET, "/items", None).await;
+
+    assert_eq!((created, repeated), (StatusCode::CREATED, StatusCode::OK));
+    assert_eq!(receipt["lines"][0]["state"], "skipped");
+    assert_eq!(receipt["total"], "32,90");
+    assert_eq!(accepted[0]["state"], "stocked");
+    assert_eq!(items[0]["quantity"], "150 g");
+}
+
+#[tokio::test]
+async fn a_file_that_is_no_photo_is_refused_with_the_reason() {
+    let (status, body) = send_photo(&api(), b"%PDF-1.7").await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"].as_str().unwrap().contains("JPEG"), "{body}");
 }

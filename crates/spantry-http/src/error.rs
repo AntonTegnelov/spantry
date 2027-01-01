@@ -13,6 +13,7 @@ use spantry_domain::expiry::UnknownLocation;
 use spantry_domain::inventory::{EmptyName, InventoryError, StoreError};
 use spantry_domain::kitchen::KitchenError;
 use spantry_domain::quantity::QuantityError;
+use spantry_domain::receipt::{PhotoError, ReaderError, ReceiptError};
 use spantry_domain::recipe::{ByproductError, IngredientError, RecipeError, UnknownTag};
 
 /// A response with a status and a message for the client. Store failures
@@ -147,6 +148,31 @@ impl From<KitchenError> for ApiError {
     }
 }
 
+impl From<ReceiptError> for ApiError {
+    fn from(error: ReceiptError) -> Self {
+        match error {
+            ReceiptError::Store(store) => ApiError::store(&store),
+            ReceiptError::Inventory(inventory) => inventory.into(),
+            ReceiptError::Reader(reader) => {
+                tracing::error!(error = %reader, "cannot read a receipt");
+                ApiError {
+                    status: match reader {
+                        ReaderError::NotSetUp => StatusCode::SERVICE_UNAVAILABLE,
+                        ReaderError::Unavailable(_) | ReaderError::Unusable(_) => {
+                            StatusCode::BAD_GATEWAY
+                        }
+                    },
+                    message: reader.to_string(),
+                }
+            }
+            ReceiptError::ReceiptNotFound(_) | ReceiptError::LineNotFound(_) => {
+                ApiError::not_found(&error)
+            }
+            other => ApiError::bad_request(&other),
+        }
+    }
+}
+
 /// A JSON request body; one that cannot be read is a 400 in the API's error
 /// shape.
 #[derive(FromRequest)]
@@ -200,5 +226,6 @@ bad_request_from!(
     UnknownLocation,
     UnknownTag,
     IngredientError,
-    ByproductError
+    ByproductError,
+    PhotoError
 );

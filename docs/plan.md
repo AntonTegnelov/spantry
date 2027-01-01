@@ -64,10 +64,18 @@ Each external system gets a trait in the domain, named for its intent, with the 
 | Trait | First implementation | Later |
 |---|---|---|
 | `Store` (inventory, recipes, plans) | SQLite | |
-| `ReceiptReader` (photo to purchased lines) | Vision model from a large provider | |
+| `ReceiptReader` (photo to purchased lines) | Claude | |
 | `PurchaseSource` (pull recent purchases) | ICA, unofficial | Other chains if they open up |
 | `Calendar` (meal demand in, cooking tasks and menus out) | Athenus | |
 | `Clock` | System clock | Fixed clock in tests |
+
+### Receipts
+
+A photo of a receipt goes to Claude, which answers with the lines. Claude Haiku reads first. The prices must sum to the printed total; when they do not, Claude Sonnet reads the same photo, and when that does not add up either, all food on the receipt waits for the owner. In a trial with two made-up receipts, both models read all 25 lines right, so the cheap one goes first and the sum decides. The photo is sent to Anthropic and not kept by Spantry.
+
+Food that is already a product in Spantry goes straight into the inventory. A line of unknown food waits with a suggestion, and the owner accepts, corrects or skips it. Spantry remembers the answer for the text the shop printed: the product, where it is kept, and what a pack holds when the owner had to say so. The same text is then never asked about again. The alternative was to confirm every line of every receipt, which is safer and too much work to keep doing.
+
+Sending the same photo again, or another photo with the same time and total, changes nothing.
 
 ### Crate layout
 
@@ -75,11 +83,12 @@ Each external system gets a trait in the domain, named for its intent, with the 
 crates/
   spantry-domain/   types, rules, planning; traits for every external system
   spantry-sqlite/   Store implementation and migrations
+  spantry-claude/   ReceiptReader implementation, with the prompt
   spantry-http/     axum JSON API and the MCP endpoint for agents, thin surfaces like the CLI
   spantry-cli/      clap binary and composition root; `spantry serve` runs the API
 ```
 
-Further adapter crates (vision model, ICA, Athenus) are added when their step starts, not before.
+Further adapter crates (ICA, Athenus) are added when their step starts, not before.
 
 ### Tooling
 
@@ -97,7 +106,9 @@ What is left is the installation in the container, by whoever runs the home serv
 
 ### 6. Ingress from purchases
 
-Receipt photos through a vision model (works for every store, including paper ICA receipts), mapping receipt lines to products with a review step for lines it cannot match. Then the ICA purchase history as a second source behind `PurchaseSource`, accepted as fragile: when it breaks, photos still work.
+Receipt photos work for every store. What remains there is a check against real receipts, once the service has its API key: how often the sum fails, and which lines come out wrong.
+
+Then the ICA purchase history as a second source behind `PurchaseSource`, accepted as fragile: when it breaks, photos still work.
 
 ### 7. Athenus integration
 
@@ -109,7 +120,7 @@ The domain commands exist: `spantry ate <product> [amount]` (`POST /products/{na
 
 ### 9. Agents
 
-The MCP endpoint gives an agent the stock, the plan and the shopping list. What remains is ordering.
+The MCP endpoint gives an agent the stock, the plan and the shopping list. What remains is ordering. What a delivered order brings enters the inventory through its receipt.
 
 Anton's agent connects to both Spantry and Mathem, fills the cart from the shopping list, and he pays ([ordering.md](ordering.md)). That can be tried as soon as Spantry is installed.
 

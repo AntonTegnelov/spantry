@@ -151,6 +151,12 @@ pub trait Store {
     /// [`StoreError`] when the store cannot be read.
     fn product_category(&self, product: &ProductName) -> Result<Option<Category>, StoreError>;
 
+    /// Every product that has been stored, with its category, ordered by name.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the store cannot be read.
+    fn products(&self) -> Result<Vec<(ProductName, Category)>, StoreError>;
+
     /// Records that `product` belongs to `category`.
     ///
     /// # Errors
@@ -228,6 +234,9 @@ impl<S: Store + ?Sized> Store for &S {
     }
     fn product_category(&self, product: &ProductName) -> Result<Option<Category>, StoreError> {
         (**self).product_category(product)
+    }
+    fn products(&self) -> Result<Vec<(ProductName, Category)>, StoreError> {
+        (**self).products()
     }
     fn save_product(&self, product: &ProductName, category: &Category) -> Result<(), StoreError> {
         (**self).save_product(product, category)

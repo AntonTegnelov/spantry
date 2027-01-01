@@ -377,3 +377,24 @@ fn a_backup_holds_the_data_and_the_oldest_beyond_the_limit_goes() {
     assert!(directory.join("spantry-2001-01-02.db").exists());
     assert!(directory.join("notes.db").exists());
 }
+
+#[test]
+fn a_receipt_needs_a_key_to_be_read() {
+    let database = Database::new("receipt");
+    let photo = database.path().with_file_name("receipt.jpg");
+    stdout(&spantry(&database, &["list"]));
+    std::fs::write(&photo, [0xff, 0xd8, 0xff]).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_spantry"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .args(["--db", database.path().to_str().unwrap()])
+        .args(["receipt", "read", photo.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let waiting = stdout(&spantry(&database, &["receipt", "waiting"]));
+
+    assert!(!output.status.success());
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(message.contains("set ANTHROPIC_API_KEY"), "{message}");
+    assert_eq!(waiting, "No receipt line waits for you.\n");
+}

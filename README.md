@@ -17,6 +17,9 @@ spantry list
 spantry eat 1 "2 dl"
 spantry ate chili
 spantry took-out smör --from freezer
+spantry receipt read receipt.jpg
+spantry receipt waiting
+spantry receipt accept 12 --product fetaost --category dairy
 spantry shelf-life list
 spantry conversion set ägg "1 st" "60 g"
 spantry recipe add chili -p 6 -t batch -i "500 g köttfärs" -i "2 st gul lök" -i "½ tsk salt"
@@ -37,7 +40,9 @@ curl -X POST localhost:7878/items -H "authorization: Bearer $KEY" -H 'content-ty
 curl -H "authorization: Bearer $KEY" localhost:7878/shopping-list
 ```
 
-The routes are listed in `crates/spantry-http/src/routes.rs`. Eating all of an item is `POST /items/{id}/eat` with the body `{}`.
+Reading a receipt sends its photo to Claude and needs `ANTHROPIC_API_KEY`. Food that Spantry knows is stored at once. A line it does not know waits to be accepted or skipped, and the same text is recognised the next time. Over the API, the photo itself is the body of `POST /receipts`.
+
+The routes are listed in `crates/spantry-http/src/routes.rs` and `receipts.rs`. Eating all of an item is `POST /items/{id}/eat` with the body `{}`.
 
 The server also speaks MCP at `/mcp`, so an agent can read the stock, the recipes and the shopping list, and make a plan. Its key, made with `spantry client add claude --agent`, opens nothing else. [docs/ordering.md](docs/ordering.md) describes ordering groceries with it.
 

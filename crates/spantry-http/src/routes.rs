@@ -23,7 +23,11 @@ use crate::{ApiError, App, Backend, gate, json, mcp};
 type Shared<S, C> = State<Arc<App<S, C>>>;
 type Reply<T> = Result<Json<T>, ApiError>;
 
-pub fn routes<S: Backend, C: Clock + Send + Sync + 'static>(app: Arc<App<S, C>>) -> Router {
+/// Every route: these, and `receipts`, which has a reader to hold.
+pub fn routes<S: Backend, C: Clock + Send + Sync + 'static>(
+    app: &Arc<App<S, C>>,
+    receipts: Router,
+) -> Router {
     let owner = Router::new()
         .route("/items", get(list_items).post(add_item))
         .route("/items/{id}", axum::routing::delete(discard_item))
@@ -44,15 +48,17 @@ pub fn routes<S: Backend, C: Clock + Send + Sync + 'static>(app: Arc<App<S, C>>)
         .route("/cook", post(cook))
         .route("/plan", get(show_plan).post(new_plan))
         .route("/shopping-list", get(shopping_list))
+        .with_state(app.clone())
+        .merge(receipts)
         .route_layer(from_fn_with_state(app.clone(), gate::full::<S, C>));
     let agents = Router::new()
         .route_service("/mcp", mcp::service(app.clone()))
         .route_layer(from_fn_with_state(app.clone(), gate::agent::<S, C>));
     Router::new()
         .route("/health", get(health))
+        .with_state(app.clone())
         .merge(owner)
         .merge(agents)
-        .with_state(app)
 }
 
 /// Whether the server and its database work, for whoever keeps it running.

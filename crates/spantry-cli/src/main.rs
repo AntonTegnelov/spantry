@@ -8,11 +8,13 @@ mod backup;
 mod clients;
 mod inventory;
 mod kitchen;
+mod receipts;
 mod recipes;
 mod render;
 
 use chrono::{Local, NaiveDate};
 use clap::{Parser, Subcommand};
+use spantry_claude::ClaudeReader;
 use spantry_domain::access::Clients;
 use spantry_domain::inventory::{Clock, Inventory};
 use spantry_domain::kitchen::Kitchen;
@@ -53,6 +55,9 @@ enum Command {
     Plan(kitchen::PlanCommand),
     /// What to buy so the current plan can be cooked.
     Shop,
+    /// Take groceries in from photos of receipts.
+    #[command(subcommand)]
+    Receipt(receipts::ReceiptCommand),
     /// Serve the same capabilities as a JSON API over HTTP.
     Serve {
         /// The address to listen on. The API is plain HTTP, so put something
@@ -92,6 +97,7 @@ impl<E: std::error::Error + 'static> From<E> for Failure {
 fn hint(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
     use spantry_domain::inventory::InventoryError;
     use spantry_domain::kitchen::KitchenError;
+    use spantry_domain::receipt::{ReaderError, ReceiptError};
     use spantry_domain::recipe::RecipeError;
 
     let inventory = match error.downcast_ref::<KitchenError>() {
@@ -109,7 +115,10 @@ fn hint(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
         Some(InventoryError::MissingShelfLife { .. }) => {
             Some("add one with `spantry shelf-life set`")
         }
-        _ => None,
+        _ => error
+            .downcast_ref::<ReceiptError>()
+            .filter(|error| matches!(error, ReceiptError::Reader(ReaderError::NotSetUp)))
+            .map(|_| "set ANTHROPIC_API_KEY"),
     }
 }
 
@@ -148,6 +157,9 @@ fn run(cli: Cli) -> Result<String, Failure> {
         ),
         Command::Cook(args) => kitchen::execute_cook(&Kitchen::new(&store, SystemClock), &args),
         Command::Shop => kitchen::execute_shop(&Kitchen::new(&store, SystemClock)),
+        Command::Receipt(command) => {
+            receipts::execute(&store, &SystemClock, &receipt_reader()?, command)
+        }
         Command::Client(command) => clients::execute(&Clients::new(&store), &SystemClock, command),
         Command::Backup(args) => backup::execute(&store, SystemClock.today(), &args),
         Command::Serve { listen } => serve(listen, store),
@@ -156,6 +168,14 @@ fn run(cli: Cli) -> Result<String, Failure> {
             SystemClock.today(),
             &command,
         ),
+    }
+}
+
+/// The receipt reader, when there is a key for it.
+fn receipt_reader() -> Result<Option<ClaudeReader>, Failure> {
+    match std::env::var("ANTHROPIC_API_KEY") {
+        Ok(key) if !key.is_empty() => Ok(Some(ClaudeReader::new(&key)?)),
+        _ => Ok(None),
     }
 }
 
@@ -168,12 +188,16 @@ fn serve(listen: SocketAddr, store: SqliteStore) -> Result<String, Failure> {
         .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
         .with(levels)
         .init();
+    let reader = receipt_reader()?;
+    if reader.is_none() {
+        tracing::warn!("ANTHROPIC_API_KEY is not set, so photos of receipts are refused");
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind(listen).await?;
-        spantry_http::serve(listener, store, SystemClock).await
+        spantry_http::serve(listener, store, SystemClock, reader).await
     })?;
     Ok(String::new())
 }

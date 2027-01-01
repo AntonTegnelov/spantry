@@ -1,11 +1,12 @@
 //! Which programs may call Spantry over the network. Each has a key of its
 //! own, so one can be shut out without touching the others.
 
-use std::fmt::{self, Write};
+use std::fmt;
 
 use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
 
+use crate::hex::hex;
 use crate::inventory::{Clock, EmptyName, StoreError, normalise};
 
 /// What a client's key opens.
@@ -103,13 +104,6 @@ impl Fingerprint {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        write!(text, "{byte:02x}").expect("writing to a String cannot fail");
-        text
-    })
 }
 
 /// Where the clients are kept.
