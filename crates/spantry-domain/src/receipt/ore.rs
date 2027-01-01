@@ -15,12 +15,13 @@ impl FromStr for Ore {
     type Err = OreError;
 
     /// Parses kronor with at most two decimals, with a comma or a point.
+    /// Spaces group the digits of a large amount, and mean nothing.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let error = || OreError(text.to_owned());
-        let trimmed = text.trim();
-        let (negative, digits) = match trimmed.strip_prefix(['-', '−']) {
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        let (negative, digits) = match compact.strip_prefix(['-', '−']) {
             Some(rest) => (true, rest),
-            None => (false, trimmed),
+            None => (false, compact.as_str()),
         };
         let (kronor, decimals) = digits.split_once([',', '.']).unwrap_or((digits, "0"));
         let all_digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());

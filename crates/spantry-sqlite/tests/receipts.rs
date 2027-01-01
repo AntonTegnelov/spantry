@@ -316,7 +316,14 @@ fn only_images_that_can_be_read_are_photos() {
 
 #[test]
 fn prices_are_read_to_the_ore() {
-    for (text, ore) in [("21,90", 2190), ("-5", -500), ("−0,5", -50), ("1.05", 105)] {
+    for (text, ore) in [
+        ("21,90", 2190),
+        ("-5", -500),
+        ("−0,5", -50),
+        ("1.05", 105),
+        ("1 234,50", 123_450),
+        ("- 1\u{a0}234,50", -123_450),
+    ] {
         assert_eq!(text.parse(), Ok(Ore(ore)), "{text}");
     }
     for text in ["", "-", "1,234", "1 kr", "--1", "+1"] {
