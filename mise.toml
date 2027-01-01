@@ -11,8 +11,8 @@ run = [
 ]
 
 [tasks.test]
-description = "Run the tests; arguments go to cargo test"
-run = "flock /var/lock/heavy-build cargo test --workspace --locked"
+description = "Run all tests, or those of one package with -- -p <package>"
+run = "flock /var/lock/heavy-build cargo test --locked"
 
 [tasks.release]
 description = "Build the binary that is installed"
