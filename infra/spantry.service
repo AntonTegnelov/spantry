@@ -1,0 +1,26 @@
+[Unit]
+Description=Spantry, the food inventory and meal planner
+After=network.target
+
+[Service]
+User=spantry
+Group=spantry
+# Dates are the home's, also when the machine's clock is set to UTC.
+Environment=TZ=Europe/Stockholm
+Environment=SPANTRY_DB=/var/lib/spantry/spantry.db
+EnvironmentFile=-/etc/spantry/spantry.env
+ExecStart=/usr/local/bin/spantry serve --listen 127.0.0.1:7878
+Restart=on-failure
+RestartSec=2
+StateDirectory=spantry
+StateDirectoryMode=0700
+UMask=0077
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

@@ -4,6 +4,8 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+mod backup;
+mod clients;
 mod inventory;
 mod kitchen;
 mod recipes;
@@ -11,10 +13,15 @@ mod render;
 
 use chrono::{Local, NaiveDate};
 use clap::{Parser, Subcommand};
+use spantry_domain::access::Clients;
 use spantry_domain::inventory::{Clock, Inventory};
 use spantry_domain::kitchen::Kitchen;
 use spantry_domain::recipe::Cookbook;
 use spantry_sqlite::SqliteStore;
+use tracing::Level;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 /// Track the food at home, its expiry, and the recipes it goes into.
 #[derive(Parser)]
@@ -48,11 +55,15 @@ enum Command {
     Shop,
     /// Serve the same capabilities as a JSON API over HTTP.
     Serve {
-        /// The address to listen on. Use 0.0.0.0:7878 to accept connections
-        /// from other machines; the API has no authentication of its own.
+        /// The address to listen on. The API is plain HTTP, so put something
+        /// that adds TLS in front of it before other machines use it.
         #[arg(long, default_value = "127.0.0.1:7878")]
         listen: SocketAddr,
     },
+    /// The programs that may call the API, each with a key of its own.
+    #[command(subcommand)]
+    Client(clients::ClientCommand),
+    Backup(backup::BackupArgs),
 }
 
 struct SystemClock;
@@ -137,6 +148,8 @@ fn run(cli: Cli) -> Result<String, Failure> {
         ),
         Command::Cook(args) => kitchen::execute_cook(&Kitchen::new(&store, SystemClock), &args),
         Command::Shop => kitchen::execute_shop(&Kitchen::new(&store, SystemClock)),
+        Command::Client(command) => clients::execute(&Clients::new(&store), &SystemClock, command),
+        Command::Backup(args) => backup::execute(&store, SystemClock.today(), &args),
         Command::Serve { listen } => serve(listen, store),
         Command::Plan(command) => kitchen::execute_plan(
             &Kitchen::new(&store, SystemClock),
@@ -147,8 +160,13 @@ fn run(cli: Cli) -> Result<String, Failure> {
 }
 
 fn serve(listen: SocketAddr, store: SqliteStore) -> Result<String, Failure> {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
+    // The MCP library logs the start and end of every request.
+    let levels = Targets::new()
+        .with_default(Level::INFO)
+        .with_target("rmcp", Level::WARN);
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+        .with(levels)
         .init();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -42,7 +42,7 @@ Spantry reads the calendar to work out demand and writes cooking back to it as t
 
 - Mainly Athenus.
 - Home Assistant.
-- Later: a food agent connected to Spantry (for example over MCP) that orders groceries automatically when supplies run low, without the owner having to interact.
+- Later: a food agent connected to Spantry (for example over MCP) that fills a grocery cart when supplies run low. The owner reviews it and pays.
 
 ## Approach
 

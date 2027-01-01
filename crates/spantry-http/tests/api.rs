@@ -4,6 +4,7 @@ use axum::http::{Method, Request, StatusCode};
 use chrono::NaiveDate;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
+use spantry_domain::access::{Access, ClientName, Clients};
 use spantry_domain::inventory::Clock;
 use spantry_sqlite::SqliteStore;
 use tower::ServiceExt;
@@ -16,8 +17,24 @@ impl Clock for FixedClock {
     }
 }
 
+/// An API with the client "owner", whose key [`call`] sends, and the client
+/// "agent", whose key [`mcp`] sends.
 fn api() -> Router {
-    spantry_http::router(SqliteStore::open_in_memory().unwrap(), FixedClock)
+    let store = SqliteStore::open_in_memory().unwrap();
+    let clients = Clients::new(&store);
+    for (name, access, entropy) in [
+        ("owner", Access::Full, [1; 32]),
+        ("agent", Access::Agent, [2; 32]),
+    ] {
+        let name = ClientName::new(name).unwrap();
+        clients.add(name, access, &FixedClock, entropy).unwrap();
+    }
+    spantry_http::router(store, FixedClock)
+}
+
+/// The `Authorization` header of the client added with `entropy`.
+fn key(entropy: u8) -> String {
+    format!("Bearer spantry_{}", format!("{entropy:02x}").repeat(32))
 }
 
 async fn call(
@@ -26,7 +43,10 @@ async fn call(
     path: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let request = Request::builder().method(method).uri(path);
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", key(1));
     let request = match body {
         Some(body) => request
             .header("content-type", "application/json")
@@ -374,37 +394,25 @@ async fn cooking_reports_the_byproducts_it_stored() {
     assert_eq!(cooked["byproducts"][0]["used_in"], json!([]));
 }
 
-/// Sends one MCP request to the router, with `headers` beside the protocol's own.
-async fn mcp(
-    api: &Router,
-    method: &str,
-    params: Value,
-    headers: &[(&str, &str)],
-) -> (StatusCode, Value) {
-    let mut request = Request::post("/mcp")
+/// Sends one MCP request with the agent's key.
+async fn mcp(api: &Router, method: &str, params: Value) -> Value {
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let request = Request::post("/mcp")
+        .header("authorization", key(2))
+        .header("host", "spantry.example.ts.net")
         .header("content-type", "application/json")
         .header("accept", "application/json, text/event-stream")
-        .header("mcp-protocol-version", "2025-06-18");
-    if !headers.iter().any(|(name, _)| *name == "host") {
-        request = request.header("host", "localhost:7878");
-    }
-    for (name, value) in headers {
-        request = request.header(*name, *value);
-    }
-    let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let request = request.body(Body::from(body.to_string())).unwrap();
+        .header("mcp-protocol-version", "2025-06-18")
+        .body(Body::from(body.to_string()))
+        .unwrap();
     let response = api.clone().oneshot(request).await.unwrap();
-    let status = response.status();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    (
-        status,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
+    serde_json::from_slice(&bytes).unwrap()
 }
 
 async fn tool(api: &Router, name: &str, arguments: Value) -> (bool, String) {
     let params = json!({"name": name, "arguments": arguments});
-    let (_, reply) = mcp(api, "tools/call", params, &[]).await;
+    let reply = mcp(api, "tools/call", params).await;
     let result = &reply["result"];
     (
         result["isError"] == true,
@@ -442,7 +450,7 @@ async fn an_agent_plans_from_the_recipes_and_reads_what_to_buy() {
 
 #[tokio::test]
 async fn the_agents_tools_can_change_nothing_but_the_plan() {
-    let (_, reply) = mcp(&api(), "tools/list", json!({}), &[]).await;
+    let reply = mcp(&api(), "tools/list", json!({})).await;
 
     let mut tools: Vec<(&str, bool)> = reply["result"]["tools"]
         .as_array()
@@ -468,21 +476,39 @@ async fn the_agents_tools_can_change_nothing_but_the_plan() {
     );
 }
 
+async fn status(api: &Router, path: &str, authorization: Option<&str>) -> StatusCode {
+    let mut request = Request::get(path);
+    if let Some(value) = authorization {
+        request = request.header("authorization", value);
+    }
+    let request = request.body(Body::empty()).unwrap();
+    api.clone().oneshot(request).await.unwrap().status()
+}
+
 #[tokio::test]
-async fn a_web_page_cannot_reach_the_agents_tools() {
+async fn only_a_known_key_opens_the_api() {
     let api = api();
 
-    let (rebound, _) = mcp(&api, "tools/list", json!({}), &[("host", "evil.example")]).await;
-    let (from_page, _) = mcp(
-        &api,
-        "tools/list",
-        json!({}),
-        &[("origin", "https://evil.example")],
-    )
-    .await;
+    assert_eq!(status(&api, "/items", None).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(status(&api, "/mcp", None).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        status(&api, "/items", Some(&key(9))).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(status(&api, "/items", Some(&key(1))).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_agents_key_opens_only_the_agents_tools() {
+    let api = api();
 
     assert_eq!(
-        (rebound, from_page),
-        (StatusCode::FORBIDDEN, StatusCode::FORBIDDEN)
+        status(&api, "/items", Some(&key(2))).await,
+        StatusCode::FORBIDDEN
     );
+}
+
+#[tokio::test]
+async fn the_health_check_needs_no_key() {
+    assert_eq!(status(&api(), "/health", None).await, StatusCode::OK);
 }

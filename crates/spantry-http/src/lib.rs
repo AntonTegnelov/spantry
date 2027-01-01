@@ -4,16 +4,20 @@
 //! accepts ("500 g", "fridge", "2026-12-24"), and responses render them the
 //! same way.
 //!
+//! Every request needs the key of a client; `/health` is the exception.
+//!
 //! `/mcp` offers a part of it to agents over the Model Context Protocol.
 
 mod error;
+mod gate;
 mod json;
 mod mcp;
 mod routes;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use axum::Router;
+use spantry_domain::access::ClientStore;
 use spantry_domain::inventory::{Clock, Store};
 use spantry_domain::kitchen::PlanStore;
 use spantry_domain::recipe::RecipeStore;
@@ -22,9 +26,9 @@ use tokio::signal::unix::{SignalKind, signal};
 pub use error::ApiError;
 
 /// Everything the API needs from its store.
-pub trait Backend: Store + RecipeStore + PlanStore + Send + 'static {}
+pub trait Backend: Store + RecipeStore + PlanStore + ClientStore + Send + 'static {}
 
-impl<T: Store + RecipeStore + PlanStore + Send + 'static> Backend for T {}
+impl<T: Store + RecipeStore + PlanStore + ClientStore + Send + 'static> Backend for T {}
 
 /// The shared state of a running API: one store, used by one request at a
 /// time, and the clock. A panic while the store is in use ends the process
@@ -33,6 +37,14 @@ impl<T: Store + RecipeStore + PlanStore + Send + 'static> Backend for T {}
 struct App<S, C> {
     store: Mutex<S>,
     clock: C,
+}
+
+impl<S, C> App<S, C> {
+    fn store(&self) -> MutexGuard<'_, S> {
+        self.store
+            .lock()
+            .expect("a request panicked while holding the store")
+    }
 }
 
 /// Serves the API on `listener` until the process is interrupted, then

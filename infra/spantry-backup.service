@@ -1,0 +1,20 @@
+[Unit]
+Description=Back up the Spantry database
+
+[Service]
+Type=oneshot
+User=spantry
+Group=spantry
+Environment=TZ=Europe/Stockholm
+Environment=SPANTRY_DB=/var/lib/spantry/spantry.db
+ExecStart=/usr/local/bin/spantry backup /var/backups/spantry
+ReadWritePaths=/var/backups/spantry
+StateDirectory=spantry
+StateDirectoryMode=0700
+UMask=0077
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=none

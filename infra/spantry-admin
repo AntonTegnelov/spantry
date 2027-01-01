@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs a spantry command on the served database, as the user that owns it.
+# Usage, as root: spantry-admin <command>, such as `spantry-admin client list`
+exec /usr/sbin/runuser -u spantry -- env TZ=Europe/Stockholm \
+    /usr/local/bin/spantry --db /var/lib/spantry/spantry.db "$@"
