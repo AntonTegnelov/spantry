@@ -1,5 +1,7 @@
 # Spantry
 
+Stage: alpha
+
 Food inventory and meal planning, in Rust. Read [docs/vision.md](docs/vision.md) for the goals and [docs/plan.md](docs/plan.md) for the design decisions and the build order before changing behaviour.
 
 ## Layout
