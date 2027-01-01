@@ -8,11 +8,18 @@ edition = "2024"
 rust-version = "1.100"
 publish = false
 
+# Debug information for the dependencies costs the compiler memory and is rarely
+# looked at.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # A panic is a bug; ending the process lets a service manager restart
 # `spantry serve` on a clean store instead of serving after a poisoned lock.
-[profile.dev]
-panic = "abort"
-
+# Only here: in the dev profile it makes `cargo test` compile every dependency
+# twice, because tests have to unwind.
 [profile.release]
 panic = "abort"
 

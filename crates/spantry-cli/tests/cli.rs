@@ -1,13 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// A database file of its own for one test, removed when the test ends.
+/// A database file of its own for one test, removed when the test ends. What a
+/// killed run left is removed first.
 struct Database(PathBuf);
 
 impl Database {
     fn new(test: &str) -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("spantry-cli-{}-{test}", std::process::id()));
+        let directory = std::env::temp_dir().join("spantry-tests").join(test);
+        let _ = std::fs::remove_dir_all(&directory);
         Database(directory.join("spantry.db"))
     }
 

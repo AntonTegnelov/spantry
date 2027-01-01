@@ -1,0 +1,7 @@
+# The container shows every core of the host, but has the memory for only a few
+# compilers and test threads at a time.
+[build]
+jobs = 4
+
+[env]
+RUST_TEST_THREADS = "4"

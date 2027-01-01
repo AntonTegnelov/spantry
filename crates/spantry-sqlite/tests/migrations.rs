@@ -5,7 +5,8 @@ use spantry_sqlite::SqliteStore;
 
 #[test]
 fn amounts_stored_in_whole_units_keep_their_size_after_the_move_to_thousandths() {
-    let directory = std::env::temp_dir().join(format!("spantry-migration-{}", std::process::id()));
+    let directory = std::env::temp_dir().join("spantry-tests").join("migration");
+    let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("spantry.db");
     let old = Connection::open(&path).unwrap();

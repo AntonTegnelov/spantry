@@ -32,7 +32,7 @@ impl<T: Store + RecipeStore + PlanStore + ClientStore + Send + 'static> Backend 
 
 /// The shared state of a running API: one store, used by one request at a
 /// time, and the clock. A panic while the store is in use ends the process
-/// (`panic = "abort"` in the workspace manifest), so a poisoned lock or a
+/// (`panic = "abort"` in the release profile), so a poisoned lock or a
 /// half-finished savepoint is never served from.
 struct App<S, C> {
     store: Mutex<S>,
