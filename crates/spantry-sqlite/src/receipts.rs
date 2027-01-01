@@ -4,6 +4,7 @@ use std::num::NonZeroU32;
 
 use chrono::NaiveDateTime;
 use rusqlite::{OptionalExtension, Row, params};
+use spantry_domain::expiry::Location;
 use spantry_domain::inventory::{Category, ProductName, StoreError};
 use spantry_domain::quantity::Quantity;
 use spantry_domain::receipt::{
@@ -102,7 +103,7 @@ impl SqliteStore {
                     entry.category.as_ref().map(Category::as_str),
                     entry.quantity.map(|q| q.dimension().base_unit()),
                     entry.quantity.map(thousandths).transpose()?,
-                    entry.location.map(|place| place.name()),
+                    entry.location.map(Location::name),
                     entry.count.get(),
                 ],
             )
@@ -228,7 +229,7 @@ impl ReceiptStore for SqliteStore {
                     entry.category.as_ref().map(Category::as_str),
                     entry.quantity.map(|q| q.dimension().base_unit()),
                     entry.quantity.map(thousandths).transpose()?,
-                    entry.location.map(|place| place.name()),
+                    entry.location.map(Location::name),
                 ],
             )
             .map_err(boxed)?;
