@@ -337,3 +337,42 @@ fn cooking_says_what_is_left_over_and_where_it_is_used() {
     );
     assert!(cooked.contains("; use it in stekt potatis\n"), "{cooked}");
 }
+
+#[test]
+fn adding_a_client_prints_only_its_key() {
+    let database = Database::new("client");
+
+    let key = stdout(&spantry(&database, &["client", "add", "Claude", "--agent"]));
+    let listed = stdout(&spantry(&database, &["client", "list"]));
+    stdout(&spantry(&database, &["client", "remove", "claude"]));
+    let left = stdout(&spantry(&database, &["client", "list"]));
+
+    assert_eq!(key.trim_end().len(), "spantry_".len() + 64, "{key}");
+    assert!(key.starts_with("spantry_"), "{key}");
+    assert!(listed.contains("claude  agent"), "{listed}");
+    assert_eq!(left, "No client can call the API yet.\n");
+}
+
+#[test]
+fn a_backup_holds_the_data_and_the_oldest_beyond_the_limit_goes() {
+    let database = Database::new("backup");
+    stdout(&spantry(&database, &["add", "mjölk", "1 l", "-c", "dairy"]));
+    let directory = database.path().parent().unwrap().join("backups");
+    std::fs::create_dir_all(&directory).unwrap();
+    for name in ["spantry-2001-01-01.db", "spantry-2001-01-02.db", "notes.db"] {
+        std::fs::write(directory.join(name), "").unwrap();
+    }
+
+    let path = directory.to_str().unwrap();
+    let said = stdout(&spantry(&database, &["backup", path, "--keep", "2"]));
+
+    let copy = Path::new(said.trim_end().strip_prefix("Backed up to ").unwrap());
+    let restored = Command::new(env!("CARGO_BIN_EXE_spantry"))
+        .args(["--db", copy.to_str().unwrap(), "list"])
+        .output()
+        .unwrap();
+    assert!(stdout(&restored).contains("mjölk"));
+    assert!(!directory.join("spantry-2001-01-01.db").exists());
+    assert!(directory.join("spantry-2001-01-02.db").exists());
+    assert!(directory.join("notes.db").exists());
+}

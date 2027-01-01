@@ -30,18 +30,17 @@ spantry cook chili --freeze 4
 The same capabilities are available as a JSON API:
 
 ```
-spantry serve --listen 127.0.0.1:7878
-curl -X POST localhost:7878/items -H 'content-type: application/json' \
+spantry serve --listen 127.0.0.1:7878 &
+KEY=$(spantry client add laptop)
+curl -X POST localhost:7878/items -H "authorization: Bearer $KEY" -H 'content-type: application/json' \
   -d '{"product": "mjölk", "quantity": "1,5 l", "category": "dairy"}'
-curl localhost:7878/shopping-list
+curl -H "authorization: Bearer $KEY" localhost:7878/shopping-list
 ```
 
 The routes are listed in `crates/spantry-http/src/routes.rs`. Eating all of an item is `POST /items/{id}/eat` with the body `{}`.
 
-The server also speaks MCP at `/mcp`, so an agent on the same machine can read the stock, the recipes and the shopping list, and make a plan:
+The server also speaks MCP at `/mcp`, so an agent can read the stock, the recipes and the shopping list, and make a plan. Its key, made with `spantry client add claude --agent`, opens nothing else. [docs/ordering.md](docs/ordering.md) describes ordering groceries with it.
 
-```
-claude mcp add --transport http spantry http://localhost:7878/mcp
-```
+[infra/README.md](infra/README.md) describes running Spantry as a service.
 
 `spantry --help` lists every command. The database lives in the XDG data directory unless `--db` or `SPANTRY_DB` points elsewhere.

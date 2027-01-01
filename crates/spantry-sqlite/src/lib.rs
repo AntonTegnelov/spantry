@@ -1,5 +1,6 @@
 //! SQLite implementation of the Spantry store.
 
+mod clients;
 mod kitchen;
 mod recipes;
 
@@ -23,6 +24,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/005_recipes.sql"),
     include_str!("../migrations/006_kitchen.sql"),
     include_str!("../migrations/007_byproducts.sql"),
+    include_str!("../migrations/008_clients.sql"),
 ];
 
 /// A [`Store`] backed by one SQLite database.
@@ -70,6 +72,37 @@ impl SqliteStore {
 }
 
 impl SqliteStore {
+    /// Writes a consistent copy of the database to `path`, replacing a file
+    /// that is there only once the copy is complete and sound.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the copy cannot be written or is not sound.
+    pub fn copy_to(&self, path: &Path) -> Result<(), StoreError> {
+        let mut unfinished = path.as_os_str().to_owned();
+        unfinished.push(".unfinished");
+        let unfinished = Path::new(&unfinished);
+        if unfinished.exists() {
+            std::fs::remove_file(unfinished).map_err(boxed)?;
+        }
+        self.connection
+            .execute(
+                "VACUUM INTO ?1",
+                params![
+                    unfinished
+                        .to_str()
+                        .ok_or_else(|| corrupt("path", &unfinished.display()))?
+                ],
+            )
+            .map_err(boxed)?;
+        let verdict: String = Connection::open(unfinished)
+            .and_then(|copy| copy.query_row("PRAGMA integrity_check", [], |row| row.get(0)))
+            .map_err(boxed)?;
+        if verdict != "ok" {
+            return Err(corrupt("copy", &verdict));
+        }
+        std::fs::rename(unfinished, path).map_err(boxed)
+    }
+
     /// Runs `work` inside a savepoint, so that either all of its writes
     /// land or none do. Savepoints nest, so `work` may use others.
     fn in_savepoint<T, E: From<StoreError>>(

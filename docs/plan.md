@@ -47,11 +47,15 @@ The shopping list (`spantry shop`) is what the dishes of the current plan that a
 
 `spantry serve` exposes the same capabilities as a JSON API (crate `spantry-http`), the surface the integrations build on. Requests and responses carry amounts, places and dates in the text forms the CLI uses ("500 g", "fridge", "2026-12-24"), so the domain has no serialization code. A user error is a 400 with the reason, an unknown item, recipe or plan a 404, and a store failure a 500 that is logged but not described to the client. One store serves one request at a time.
 
-Agents use the same process over MCP, at `/mcp`. Its tools list the stock, the recipes, the current plan and the shopping list, and make a new plan. Making a plan is the only change an agent can cause: correcting the stock and recording cooking stay with the owner, so a confused agent cannot make the inventory wrong. The endpoint refuses requests from web pages and requests addressed to any host but the local machine, which has to be configurable once the server is reached from elsewhere (step 5).
+Agents use the same process over MCP, at `/mcp`. Its tools list the stock, the recipes, the current plan and the shopping list, and make a new plan. Making a plan is the only change an agent can cause: correcting the stock and recording cooking stay with the owner, so a confused agent cannot make the inventory wrong.
+
+Every client has a key of its own, so one can be shut out alone (`spantry client add`, `list`, `remove`). A key is 256 random bits, shown once and stored as a hash. It opens everything, or only `/mcp` when it was made for an agent. There is no way to serve without keys: a key is also what stops a web page in the owner's browser from calling the API. Only `/health` answers without one.
 
 ### Storage and hosting
 
 Single user, single home: SQLite in one file, accessed through a repository trait so tests use the real schema on a temporary database. One server process owns the database; the CLI calls the domain directly through the same composition root.
+
+Spantry runs in a container of its own on the home server, and clients reach it over Tailscale with a key each. That is where it starts, not where it stays: Anton does not want to serve customers from his own machine, so Spantry moves to the cloud if it ever gets any. That is far off and depends on Athenus succeeding first, so nothing is built for it now. What makes the move possible is already true: one binary, one database file, no dependence on the home network, and keys instead of a trusted network.
 
 ### External systems behind traits
 
@@ -89,7 +93,7 @@ Each step is a usable vertical slice, verified and merged before the next starts
 
 ### 5. Deployment
 
-Run `spantry serve` as a service on a machine in the home, with the database backed up. The API has no authentication of its own, so it listens on localhost unless the hosting decision says otherwise.
+What is left is the installation in the container, by whoever runs the home server; [infra/README.md](../infra/README.md) is the guide. Spantry is then checked from another machine on the tailnet.
 
 ### 6. Ingress from purchases
 
@@ -107,10 +111,12 @@ The domain commands exist: `spantry ate <product> [amount]` (`POST /products/{na
 
 The MCP endpoint gives an agent the stock, the plan and the shopping list. What remains is ordering.
 
-For ordering, a survey in December 2026 found no Swedish grocer that lets software check out; payment always stays with a person. The vision's ordering "without the owner having to interact" is therefore not achievable today, and step 9 delivers a filled cart that the owner approves and pays. The realistic route is Mathem's official MCP server (mathem.se/mcp). It offers product search, the cart and delivery slots, its login can be revoked, and its terms allow it for one's own shopping. Those terms also restrict combining Mathem data with other grocers' data, which matters once ICA purchase history arrives in step 6. ICA has no ordering API, not even an unofficial one. For Willys, the unofficial tools willys-agent and willys-mcp reach the checkout page, but they keep the owner's personnummer and password in plain configuration and depend on a private API, so they are not used.
+Anton's agent connects to both Spantry and Mathem, fills the cart from the shopping list, and he pays ([ordering.md](ordering.md)). That can be tried as soon as Spantry is installed.
+
+A survey in December 2026 found no Swedish grocer that lets software check out, so payment always stays with a person. Mathem's official MCP server (mathem.se/mcp) offers product search, the cart and delivery slots. ICA has no ordering API, not even an unofficial one. For Willys, the unofficial tools willys-agent and willys-mcp keep the owner's personnummer and password in plain configuration and depend on a private API, so they are not used.
+
+Building Mathem into Spantry, so that an order starts by itself when food runs low, is the alternative if starting the agent becomes a nuisance. It means a `GroceryOrder` trait, a mapping from products to Mathem's, and Mathem's developer terms, which include a published privacy policy.
 
 ## Open questions
 
 - Athenus: the open questions at the end of [athenus-contract.md](athenus-contract.md). Settled at the start of step 7, together with the Athenus side.
-- Ordering: whether the home is inside Mathem's delivery area; whether the agent talks to Mathem directly with Spantry only supplying the shopping list, or Spantry gets a `GroceryOrder` trait and keeps the product mapping itself. Settled at the start of step 9.
-- Hosting: which machine in the home runs the server, and whether the API needs authentication there. Settled at the start of step 5.

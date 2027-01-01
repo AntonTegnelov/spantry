@@ -107,6 +107,12 @@ pub struct NewPlan {
 }
 
 #[derive(Serialize)]
+pub struct Health {
+    pub status: &'static str,
+    pub version: &'static str,
+}
+
+#[derive(Serialize)]
 pub struct ItemJson {
     pub id: i64,
     pub product: String,

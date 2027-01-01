@@ -19,9 +19,9 @@ use crate::{ApiError, App, Backend, json, routes};
 /// The MCP server for one request. It keeps nothing between requests.
 pub struct Agent<S, C>(Arc<App<S, C>>);
 
-/// Serves the tools over streamable HTTP, without sessions. Only requests
-/// addressed to this machine are answered, and none that a web page sends,
-/// so a site open in the owner's browser cannot reach the tools.
+/// Serves the tools over streamable HTTP, without sessions. It answers
+/// to any host name: the key that [`crate::gate`] asks for is what keeps
+/// strangers out, a web page in the owner's browser included.
 pub fn service<S: Backend, C: Clock + Send + Sync + 'static>(
     app: Arc<App<S, C>>,
 ) -> StreamableHttpService<Agent<S, C>, LocalSessionManager> {
@@ -31,7 +31,7 @@ pub fn service<S: Backend, C: Clock + Send + Sync + 'static>(
         StreamableHttpServerConfig::default()
             .with_legacy_session_mode(false)
             .with_json_response(true)
-            .enforce_origin_validation(),
+            .disable_allowed_hosts(),
     )
 }
 

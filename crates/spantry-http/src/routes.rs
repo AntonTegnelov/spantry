@@ -1,10 +1,11 @@
 //! The routes: each parses its request, calls one domain method and renders
 //! the result.
 
-use std::sync::{Arc, MutexGuard};
+use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use spantry_domain::conversion::Conversion;
@@ -17,21 +18,13 @@ use spantry_domain::quantity::Quantity;
 use spantry_domain::recipe::{Byproduct, Cookbook, Ingredient, Recipe, RecipeName, Tag};
 
 use crate::error::{Body, Params, Segment};
-use crate::{ApiError, App, Backend, json, mcp};
+use crate::{ApiError, App, Backend, gate, json, mcp};
 
 type Shared<S, C> = State<Arc<App<S, C>>>;
 type Reply<T> = Result<Json<T>, ApiError>;
 
-impl<S: Backend, C: Clock> App<S, C> {
-    fn store(&self) -> MutexGuard<'_, S> {
-        self.store
-            .lock()
-            .expect("a request panicked while holding the store")
-    }
-}
-
 pub fn routes<S: Backend, C: Clock + Send + Sync + 'static>(app: Arc<App<S, C>>) -> Router {
-    Router::new()
+    let owner = Router::new()
         .route("/items", get(list_items).post(add_item))
         .route("/items/{id}", axum::routing::delete(discard_item))
         .route("/items/{id}/open", post(open_item))
@@ -51,8 +44,24 @@ pub fn routes<S: Backend, C: Clock + Send + Sync + 'static>(app: Arc<App<S, C>>)
         .route("/cook", post(cook))
         .route("/plan", get(show_plan).post(new_plan))
         .route("/shopping-list", get(shopping_list))
+        .route_layer(from_fn_with_state(app.clone(), gate::full::<S, C>));
+    let agents = Router::new()
         .route_service("/mcp", mcp::service(app.clone()))
+        .route_layer(from_fn_with_state(app.clone(), gate::agent::<S, C>));
+    Router::new()
+        .route("/health", get(health))
+        .merge(owner)
+        .merge(agents)
         .with_state(app)
+}
+
+/// Whether the server and its database work, for whoever keeps it running.
+async fn health<S: Backend, C: Clock>(State(app): Shared<S, C>) -> Reply<json::Health> {
+    app.store().clients()?;
+    Ok(Json(json::Health {
+        status: "ok",
+        version: env!("CARGO_PKG_VERSION"),
+    }))
 }
 
 pub async fn list_items<S: Backend, C: Clock>(

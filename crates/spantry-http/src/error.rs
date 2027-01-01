@@ -3,9 +3,11 @@
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts};
-use axum::http::StatusCode;
+use axum::http::header::WWW_AUTHENTICATE;
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+use spantry_domain::access::{AccessError, ClientName};
 use spantry_domain::conversion::ConversionError;
 use spantry_domain::expiry::UnknownLocation;
 use spantry_domain::inventory::{EmptyName, InventoryError, StoreError};
@@ -47,6 +49,27 @@ impl ApiError {
         }
     }
 
+    pub(crate) fn no_key() -> Self {
+        ApiError {
+            status: StatusCode::UNAUTHORIZED,
+            message: "send the key of a client as `Authorization: Bearer <key>`".to_owned(),
+        }
+    }
+
+    pub(crate) fn unknown_key() -> Self {
+        ApiError {
+            status: StatusCode::UNAUTHORIZED,
+            message: "no client has this key".to_owned(),
+        }
+    }
+
+    pub(crate) fn not_allowed(client: &ClientName) -> Self {
+        ApiError {
+            status: StatusCode::FORBIDDEN,
+            message: format!("the key of {client} does not open this"),
+        }
+    }
+
     fn store(error: &StoreError) -> Self {
         tracing::error!(%error, "store failure");
         ApiError {
@@ -58,13 +81,34 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (
+        let mut response = (
             self.status,
             Json(ErrorBody {
                 error: self.message,
             }),
         )
-            .into_response()
+            .into_response();
+        if self.status == StatusCode::UNAUTHORIZED {
+            response
+                .headers_mut()
+                .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        response
+    }
+}
+
+impl From<StoreError> for ApiError {
+    fn from(error: StoreError) -> Self {
+        ApiError::store(&error)
+    }
+}
+
+impl From<AccessError> for ApiError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::Store(store) => ApiError::store(&store),
+            other => ApiError::bad_request(&other),
+        }
     }
 }
 
