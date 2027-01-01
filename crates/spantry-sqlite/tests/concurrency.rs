@@ -7,9 +7,10 @@ use spantry_domain::inventory::{ProductName, Store, StoreError};
 use spantry_sqlite::SqliteStore;
 
 fn database(name: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("spantry-{name}-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    path
+    let directory = std::env::temp_dir().join("spantry-tests").join(name);
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    directory.join("spantry.db")
 }
 
 #[test]
@@ -31,6 +32,6 @@ fn a_write_waits_for_another_connection_to_finish_writing() {
     });
 
     let written = second.unwrap().join().unwrap();
-    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     assert!(written.is_ok(), "{written:?}");
 }

@@ -1,2 +1,19 @@
 [tools]
 rust = { version = "1.100.1", components = "rustfmt,clippy" }
+
+# Every heavy run takes the same lock, so that a second one, also from another
+# session, waits instead of filling the container's memory.
+[tasks.lint]
+description = "Check the formatting and run clippy"
+run = [
+  "cargo fmt --all --check",
+  "flock /var/lock/heavy-build cargo clippy --workspace --all-targets --locked -- -D warnings",
+]
+
+[tasks.test]
+description = "Run the tests; arguments go to cargo test"
+run = "flock /var/lock/heavy-build cargo test --workspace --locked"
+
+[tasks.release]
+description = "Build the binary that is installed"
+run = "flock /var/lock/heavy-build cargo build --release --locked -p spantry-cli"

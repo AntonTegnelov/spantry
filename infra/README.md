@@ -12,7 +12,7 @@ Spantry runs as one systemd service in a Debian container of its own. It is one 
 
 ## Install or upgrade
 
-Build the binary in the repository with `mise exec -- cargo build --release --locked -p spantry-cli`. Copy `target/release/spantry` and this folder to the container, and run as root:
+Build the binary in the repository with `mise run release`. Copy `target/release/spantry` and this folder to the container, and run as root:
 
 ```
 ./install.sh ./spantry

@@ -20,8 +20,15 @@ The toolchain is pinned in `mise.toml`; run everything through it.
 
 ```
 mise exec -- cargo fmt --all
-mise exec -- cargo clippy --workspace --all-targets --locked -- -D warnings
-mise exec -- cargo test --workspace --locked
+mise run lint
+mise run test
+mise run release
 ```
+
+Builds and tests have to fit in 2.8 GB of memory, or the container stalls the whole server. So:
+
+- Use the `mise run` tasks for anything that compiles. They take one lock, so only one heavy run goes at a time, and `.cargo/config.toml` limits the jobs. Arguments are passed on: `mise run test -- -p spantry-sqlite`.
+- Leave the build output in `target`. `/tmp` and `/dev/shm` are memory.
+- A test keeps its database in a folder of its own in `/tmp/spantry-tests`, clears it first and removes it after.
 
 CI runs the same format check, clippy and tests on every pull request. All three must be clean before a PR is marked ready. To try the CLI against a throwaway database: `mise exec -- cargo run -q -p spantry-cli -- --db /tmp/try.db list`.

@@ -282,7 +282,8 @@ fn a_changed_shelf_life_applies_to_items_already_stored() {
 
 #[test]
 fn the_database_file_keeps_items_between_openings() {
-    let directory = std::env::temp_dir().join(format!("spantry-test-{}", std::process::id()));
+    let directory = std::env::temp_dir().join("spantry-tests").join("reopened");
+    let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("spantry.db");
     let clock = TestClock(Rc::new(Cell::new(date("2026-12-01"))));
