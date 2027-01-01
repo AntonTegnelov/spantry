@@ -2,6 +2,8 @@
 
 Anton's agent, such as Claude Code, connects to two servers: Spantry, for what is missing, and Mathem, for the cart. Spantry has no Mathem code and never sees the Mathem account. The agent fills the cart and picks a delivery time; Anton reviews the cart and pays in Mathem's shop, because Mathem's server offers no checkout.
 
+When the groceries arrive, a photo or screenshot of the receipt puts them into the inventory (`spantry receipt read`).
+
 ## Connect
 
 Spantry needs a key made with `spantry-admin client add claude --agent` (see [infra/README.md](../infra/README.md)). Mathem asks for a login in the browser the first time, and the access can be revoked there under Privacy & security.

@@ -8,6 +8,7 @@ use spantry_domain::inventory::{Consumed, Item, ItemView, ProductName, ShelfLife
 use spantry_domain::kitchen::{
     Cooked, MissingReason, Plan, PlannedCooking, ShoppingEntry, ShoppingList,
 };
+use spantry_domain::receipt::{Line, Receipt};
 use spantry_domain::recipe::{Recipe, RecipeName};
 
 #[derive(Deserialize)]
@@ -410,6 +411,73 @@ impl From<&ShoppingList> for ShoppingListJson {
     fn from(list: &ShoppingList) -> Self {
         ShoppingListJson {
             entries: list.entries.iter().map(ShoppingEntryJson::from).collect(),
+        }
+    }
+}
+
+/// What a waiting line is; what is absent is taken from its suggestion.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptLine {
+    pub product: Option<String>,
+    pub category: Option<String>,
+    pub quantity: Option<String>,
+    pub location: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ReceiptJson {
+    pub id: i64,
+    pub shop: Option<String>,
+    pub bought_at: Option<String>,
+    pub total: String,
+    /// Whether the lines sum to the total. When they do not, something was
+    /// misread and all food waits.
+    pub adds_up: bool,
+    pub lines: Vec<LineJson>,
+}
+
+impl From<&Receipt> for ReceiptJson {
+    fn from(receipt: &Receipt) -> Self {
+        ReceiptJson {
+            id: receipt.id.0,
+            shop: receipt.shop.clone(),
+            bought_at: receipt
+                .bought_at
+                .map(|at| at.format("%Y-%m-%dT%H:%M").to_string()),
+            total: receipt.total.to_string(),
+            adds_up: receipt.adds_up,
+            lines: receipt.lines.iter().map(LineJson::from).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct LineJson {
+    pub id: i64,
+    pub receipt: i64,
+    pub printed: String,
+    pub price: String,
+    pub state: &'static str,
+    pub product: Option<String>,
+    pub category: Option<String>,
+    pub quantity: Option<String>,
+    pub location: Option<String>,
+}
+
+impl From<&Line> for LineJson {
+    fn from(line: &Line) -> Self {
+        let entry = &line.entry;
+        LineJson {
+            id: line.id.0,
+            receipt: line.receipt.0,
+            printed: entry.printed.to_string(),
+            price: entry.price.to_string(),
+            state: entry.state.name(),
+            product: entry.product.as_ref().map(ToString::to_string),
+            category: entry.category.as_ref().map(ToString::to_string),
+            quantity: entry.quantity.map(|quantity| quantity.to_string()),
+            location: entry.location.map(|place| place.to_string()),
         }
     }
 }

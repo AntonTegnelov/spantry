@@ -21,6 +21,16 @@ tailscale serve --bg 7878
 
 The script can be run again with a newer binary. It backs the database up first, replaces the binary, restarts the service and waits until it answers.
 
+## Reading receipts
+
+Photos of receipts are read by Claude, which needs an Anthropic API key. Put it in `/etc/spantry/spantry.env`, readable by root only, and restart the service:
+
+```
+ANTHROPIC_API_KEY=<key>
+```
+
+Without the key everything else works, and a photo is refused with the reason. Use a key of its own with a low spending limit: at list prices a receipt is estimated to cost about two öre with Haiku, and half a krona more when Sonnet has to read it again.
+
 ## Let a client in
 
 Every program that calls Spantry has a key of its own. The command prints the key and nothing else, and it cannot be shown again, so send it straight to where it is kept:

@@ -2,6 +2,7 @@
 
 mod clients;
 mod kitchen;
+mod receipts;
 mod recipes;
 
 use std::path::Path;
@@ -25,6 +26,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/006_kitchen.sql"),
     include_str!("../migrations/007_byproducts.sql"),
     include_str!("../migrations/008_clients.sql"),
+    include_str!("../migrations/009_receipts.sql"),
 ];
 
 /// A [`Store`] backed by one SQLite database.
@@ -266,6 +268,26 @@ impl Store for SqliteStore {
         category
             .map(|text| name("category", &text, Category::new))
             .transpose()
+    }
+
+    fn products(&self) -> Result<Vec<(ProductName, Category)>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT name, category FROM products ORDER BY name")
+            .map_err(boxed)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(boxed)?;
+        rows.map(|row| {
+            let (product, category) = row.map_err(boxed)?;
+            Ok((
+                name("product", &product, ProductName::new)?,
+                name("category", &category, Category::new)?,
+            ))
+        })
+        .collect()
     }
 
     fn save_product(&self, product: &ProductName, category: &Category) -> Result<(), StoreError> {
