@@ -6,7 +6,7 @@ How Spantry gets built, in Rust, from an empty repository. The goals are in [vis
 
 ### One domain, thin surfaces
 
-All logic lives in one domain crate. Every surface (the CLI, the HTTP API that Home Assistant and the speech system call, and later an MCP server for agents) is a thin layer that parses input, calls one domain entry point and renders the result. A capability is finished when both the CLI and the HTTP API can drive it.
+All logic lives in one domain crate. Every surface (the CLI, the HTTP API that Home Assistant and the speech system call, and the MCP endpoint for agents) is a thin layer that parses input, calls one domain entry point and renders the result. A capability is finished when both the CLI and the HTTP API can drive it.
 
 ### Most consumption is known from the plan
 
@@ -47,6 +47,8 @@ The shopping list (`spantry shop`) is what the dishes of the current plan that a
 
 `spantry serve` exposes the same capabilities as a JSON API (crate `spantry-http`), the surface the integrations build on. Requests and responses carry amounts, places and dates in the text forms the CLI uses ("500 g", "fridge", "2026-12-24"), so the domain has no serialization code. A user error is a 400 with the reason, an unknown item, recipe or plan a 404, and a store failure a 500 that is logged but not described to the client. One store serves one request at a time.
 
+Agents use the same process over MCP, at `/mcp`. Its tools list the stock, the recipes, the current plan and the shopping list, and make a new plan. Making a plan is the only change an agent can cause: correcting the stock and recording cooking stay with the owner, so a confused agent cannot make the inventory wrong. The endpoint refuses requests from web pages and requests addressed to any host but the local machine, which has to be configurable once the server is reached from elsewhere (step 5).
+
 ### Storage and hosting
 
 Single user, single home: SQLite in one file, accessed through a repository trait so tests use the real schema on a temporary database. One server process owns the database; the CLI calls the domain directly through the same composition root.
@@ -69,11 +71,11 @@ Each external system gets a trait in the domain, named for its intent, with the 
 crates/
   spantry-domain/   types, rules, planning; traits for every external system
   spantry-sqlite/   Store implementation and migrations
-  spantry-http/     axum JSON API, a thin surface like the CLI
+  spantry-http/     axum JSON API and the MCP endpoint for agents, thin surfaces like the CLI
   spantry-cli/      clap binary and composition root; `spantry serve` runs the API
 ```
 
-Further adapter crates (vision model, ICA, Athenus, MCP) are added when their step starts, not before.
+Further adapter crates (vision model, ICA, Athenus) are added when their step starts, not before.
 
 ### Tooling
 
@@ -103,7 +105,7 @@ The domain commands exist: `spantry ate <product> [amount]` (`POST /products/{na
 
 ### 9. Agents
 
-An MCP server over the same domain entry points, so an agent can read the inventory and plan and propose orders.
+The MCP endpoint gives an agent the stock, the plan and the shopping list. What remains is ordering.
 
 For ordering, a survey in December 2026 found no Swedish grocer that lets software check out; payment always stays with a person. The vision's ordering "without the owner having to interact" is therefore not achievable today, and step 9 delivers a filled cart that the owner approves and pays. The realistic route is Mathem's official MCP server (mathem.se/mcp). It offers product search, the cart and delivery slots, its login can be revoked, and its terms allow it for one's own shopping. Those terms also restrict combining Mathem data with other grocers' data, which matters once ICA purchase history arrives in step 6. ICA has no ordering API, not even an unofficial one. For Willys, the unofficial tools willys-agent and willys-mcp reach the checkout page, but they keep the owner's personnummer and password in plain configuration and depend on a private API, so they are not used.
 

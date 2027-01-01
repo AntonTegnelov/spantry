@@ -1,6 +1,7 @@
 //! The JSON shapes of requests and responses.
 
 use chrono::NaiveDate;
+use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use spantry_domain::conversion::Conversion;
 use spantry_domain::inventory::{Consumed, Item, ItemView, ProductName, ShelfLife};
@@ -76,9 +77,11 @@ pub struct AddRecipe {
     pub byproducts: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
 pub struct RecipeFilter {
+    /// batch, solo or party; every recipe when absent.
     pub tag: Option<String>,
 }
 
@@ -90,11 +93,16 @@ pub struct Cook {
     pub freeze: Option<u32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
 pub struct NewPlan {
+    /// How many portions are needed in total.
     pub portions: u32,
+    /// How many days they cover; a week when absent.
     pub days: Option<u32>,
+    /// The first day, as YYYY-MM-DD; today when absent.
+    #[schemars(with = "Option<String>")]
     pub start: Option<NaiveDate>,
 }
 

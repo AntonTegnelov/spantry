@@ -17,8 +17,7 @@ use spantry_domain::quantity::Quantity;
 use spantry_domain::recipe::{Byproduct, Cookbook, Ingredient, Recipe, RecipeName, Tag};
 
 use crate::error::{Body, Params, Segment};
-use crate::json;
-use crate::{ApiError, App, Backend};
+use crate::{ApiError, App, Backend, json, mcp};
 
 type Shared<S, C> = State<Arc<App<S, C>>>;
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -52,10 +51,13 @@ pub fn routes<S: Backend, C: Clock + Send + Sync + 'static>(app: Arc<App<S, C>>)
         .route("/cook", post(cook))
         .route("/plan", get(show_plan).post(new_plan))
         .route("/shopping-list", get(shopping_list))
+        .route_service("/mcp", mcp::service(app.clone()))
         .with_state(app)
 }
 
-async fn list_items<S: Backend, C: Clock>(State(app): Shared<S, C>) -> Reply<Vec<json::ItemJson>> {
+pub async fn list_items<S: Backend, C: Clock>(
+    State(app): Shared<S, C>,
+) -> Reply<Vec<json::ItemJson>> {
     let store = app.store();
     let views = Inventory::new(&*store, &app.clock).list()?;
     Ok(Json(views.iter().map(json::ItemJson::from).collect()))
@@ -198,7 +200,7 @@ async fn set_conversion<S: Backend, C: Clock>(
     Ok(Json((&(product, conversion)).into()))
 }
 
-async fn list_recipes<S: Backend, C: Clock>(
+pub async fn list_recipes<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
     Params(filter): Params<json::RecipeFilter>,
 ) -> Reply<Vec<json::RecipeJson>> {
@@ -303,7 +305,7 @@ async fn cook<S: Backend, C: Clock>(
     Ok(Json((&cooked).into()))
 }
 
-async fn new_plan<S: Backend, C: Clock>(
+pub async fn new_plan<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
     Body(request): Body<json::NewPlan>,
 ) -> Reply<json::PlanJson> {
@@ -317,7 +319,7 @@ async fn new_plan<S: Backend, C: Clock>(
     Ok(Json((&plan).into()))
 }
 
-async fn show_plan<S: Backend, C: Clock>(State(app): Shared<S, C>) -> Reply<json::PlanJson> {
+pub async fn show_plan<S: Backend, C: Clock>(State(app): Shared<S, C>) -> Reply<json::PlanJson> {
     let store = app.store();
     let plan = Kitchen::new(&*store, &app.clock)
         .current_plan()?
@@ -325,7 +327,7 @@ async fn show_plan<S: Backend, C: Clock>(State(app): Shared<S, C>) -> Reply<json
     Ok(Json((&plan).into()))
 }
 
-async fn shopping_list<S: Backend, C: Clock>(
+pub async fn shopping_list<S: Backend, C: Clock>(
     State(app): Shared<S, C>,
 ) -> Reply<json::ShoppingListJson> {
     let store = app.store();

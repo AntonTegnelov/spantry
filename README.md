@@ -38,4 +38,10 @@ curl localhost:7878/shopping-list
 
 The routes are listed in `crates/spantry-http/src/routes.rs`. Eating all of an item is `POST /items/{id}/eat` with the body `{}`.
 
+The server also speaks MCP at `/mcp`, so an agent on the same machine can read the stock, the recipes and the shopping list, and make a plan:
+
+```
+claude mcp add --transport http spantry http://localhost:7878/mcp
+```
+
 `spantry --help` lists every command. The database lives in the XDG data directory unless `--db` or `SPANTRY_DB` points elsewhere.
