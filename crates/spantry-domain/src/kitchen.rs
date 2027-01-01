@@ -13,7 +13,7 @@ use crate::inventory::{
     StoreError,
 };
 use crate::quantity::{Dimension, Quantity, QuantityError};
-use crate::recipe::{Recipe, RecipeError, RecipeName, RecipeStore};
+use crate::recipe::{Byproduct, Recipe, RecipeError, RecipeName, RecipeStore};
 
 /// The category cooked portions are stored under.
 pub const COOKED: &str = "cooked";
@@ -119,6 +119,14 @@ pub struct Missing {
     pub reason: MissingReason,
 }
 
+/// A by-product that cooking stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredByproduct {
+    pub view: ItemView,
+    /// The recipes that have it as an ingredient, ordered by name.
+    pub used_in: Vec<RecipeName>,
+}
+
 /// What recording a cooking session did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cooked {
@@ -127,6 +135,8 @@ pub struct Cooked {
     pub missing: Vec<Missing>,
     /// The new items holding the portions.
     pub stored: Vec<ItemView>,
+    /// The new items holding what the cooking left behind.
+    pub byproducts: Vec<StoredByproduct>,
 }
 
 /// Something to buy for the current plan.
@@ -196,16 +206,17 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
     }
 
     /// Records that a dish was cooked today: takes its ingredients from
-    /// stock, soonest expiry first, stores the portions, and marks the dish
-    /// done in the current plan.
+    /// stock, soonest expiry first, stores the portions and the by-products,
+    /// and marks the dish done in the current plan.
     ///
     /// Ingredients that are not in stock do not stop the cooking; they are
     /// reported in [`Cooked::missing`].
     ///
     /// # Errors
     /// [`KitchenError::NoBatches`], [`KitchenError::FreezingMoreThanCooked`],
-    /// [`KitchenError::NotACookedProduct`], an unknown recipe, or a store
-    /// failure.
+    /// [`KitchenError::NotACookedProduct`], an unknown recipe, a by-product
+    /// whose product is stored under a category with no shelf life in the
+    /// fridge, or a store failure.
     pub fn cook(&self, request: &CookRequest) -> Result<Cooked, KitchenError> {
         let recipe = self
             .store
@@ -270,6 +281,8 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
                 }
             }
 
+            let byproducts = self.store_byproducts(&recipe, request.batches)?;
+
             let session = Session {
                 recipe: recipe.name().clone(),
                 cooked_on: self.clock.today(),
@@ -293,8 +306,47 @@ impl<S: Store + RecipeStore + PlanStore, C: Clock> Kitchen<S, C> {
                 session,
                 missing,
                 stored,
+                byproducts,
             })
         })
+    }
+
+    fn store_byproducts(
+        &self,
+        recipe: &Recipe,
+        batches: u32,
+    ) -> Result<Vec<StoredByproduct>, KitchenError> {
+        if recipe.byproducts().is_empty() {
+            return Ok(Vec::new());
+        }
+        let recipes = self.store.recipes()?;
+        recipe
+            .byproducts()
+            .iter()
+            .map(|byproduct| {
+                let category = self
+                    .store
+                    .product_category(&byproduct.product)?
+                    .unwrap_or_else(|| byproduct.category.clone());
+                let view = self.inventory().add(AddItem {
+                    product: byproduct.product.clone(),
+                    category: Some(category),
+                    quantity: byproduct.quantity.scaled(
+                        u64::from(batches),
+                        1,
+                        byproduct.quantity.dimension(),
+                    )?,
+                    location: Byproduct::LOCATION,
+                    printed_best_before: None,
+                })?;
+                let used_in = recipes
+                    .iter()
+                    .filter(|recipe| recipe.uses(&byproduct.product))
+                    .map(|recipe| recipe.name().clone())
+                    .collect();
+                Ok(StoredByproduct { view, used_in })
+            })
+            .collect()
     }
 
     /// The dishes in the rotation with the day each was last cooked, ordered by name.

@@ -1,5 +1,5 @@
-use spantry_domain::inventory::ProductName;
-use spantry_domain::recipe::{Ingredient, Recipe, RecipeError, RecipeName, Tag};
+use spantry_domain::inventory::{Category, ProductName};
+use spantry_domain::recipe::{Byproduct, Ingredient, Recipe, RecipeError, RecipeName, Tag};
 
 fn ingredient(text: &str) -> Ingredient {
     text.parse().unwrap()
@@ -79,4 +79,49 @@ fn tags_parse_from_english_and_swedish_names() {
 fn a_counted_ingredient_may_leave_out_st() {
     assert_eq!(ingredient("3 ägg"), ingredient("3 st ägg"));
     assert_eq!(ingredient("2 gul lök"), ingredient("2 st gul lök"));
+}
+
+#[test]
+fn a_byproduct_is_an_amount_a_product_and_its_category() {
+    let parsed: Byproduct = "½ dl Baconfett (Condiments)".parse().unwrap();
+
+    assert_eq!(parsed.quantity, "50 ml".parse().unwrap());
+    assert_eq!(parsed.product, ProductName::new("baconfett").unwrap());
+    assert_eq!(parsed.category, Category::new("condiments").unwrap());
+    assert_eq!(parsed.to_string().parse::<Byproduct>().unwrap(), parsed);
+}
+
+#[test]
+fn a_byproduct_without_a_category_is_refused() {
+    for text in ["½ dl baconfett", "½ dl baconfett ()", "½ dl (condiments)"] {
+        assert!(text.parse::<Byproduct>().is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_recipe_refuses_a_repeated_byproduct_and_itself_as_one() {
+    let with = |byproducts: &[&str]| {
+        Recipe::new(
+            RecipeName::new("Bacon").unwrap(),
+            2,
+            [Tag::Solo],
+            vec![ingredient("140 g sidfläsk")],
+        )
+        .unwrap()
+        .with_byproducts(
+            byproducts
+                .iter()
+                .map(|text| text.parse().unwrap())
+                .collect(),
+        )
+    };
+
+    assert!(matches!(
+        with(&["1 dl fett (meat)", "2 dl fett (meat)"]),
+        Err(RecipeError::DuplicateByproduct(_))
+    ));
+    assert!(matches!(
+        with(&["1 dl bacon (meat)"]),
+        Err(RecipeError::ByproductIsTheDish(_))
+    ));
 }

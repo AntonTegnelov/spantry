@@ -1,8 +1,8 @@
 //! The recipe and rotation tables.
 
 use rusqlite::{OptionalExtension, params};
-use spantry_domain::inventory::{ProductName, StoreError};
-use spantry_domain::recipe::{Ingredient, Recipe, RecipeName, RecipeStore, Tag};
+use spantry_domain::inventory::{Category, ProductName, StoreError};
+use spantry_domain::recipe::{Byproduct, Ingredient, Recipe, RecipeName, RecipeStore, Tag};
 
 use crate::{SqliteStore, boxed, corrupt, name, quantity, thousandths};
 
@@ -44,6 +44,7 @@ impl SqliteStore {
                 })
             })
             .collect::<Result<Vec<_>, StoreError>>()?;
+        let byproducts = self.read_byproducts(recipe_name)?;
         let portions = u32::try_from(portions).map_err(|_| corrupt("portions", &portions))?;
         Recipe::new(
             name("recipe", recipe_name, RecipeName::new)?,
@@ -51,7 +52,37 @@ impl SqliteStore {
             tags,
             ingredients,
         )
+        .and_then(|recipe| recipe.with_byproducts(byproducts))
         .map_err(|error| corrupt("recipe", &format!("{recipe_name}: {error}")))
+    }
+
+    fn read_byproducts(&self, recipe_name: &str) -> Result<Vec<Byproduct>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT product, category, unit, thousandths FROM byproducts \
+                 WHERE recipe = ?1 ORDER BY position",
+            )
+            .map_err(boxed)?;
+        statement
+            .query_map(params![recipe_name], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get(3)?,
+                ))
+            })
+            .map_err(boxed)?
+            .map(|row| {
+                let (product, category, unit, amount) = row.map_err(boxed)?;
+                Ok(Byproduct {
+                    product: name("product", &product, ProductName::new)?,
+                    quantity: quantity(&unit, amount)?,
+                    category: name("category", &category, Category::new)?,
+                })
+            })
+            .collect()
     }
 }
 
@@ -115,6 +146,23 @@ impl RecipeStore for SqliteStore {
                             ingredient.product.as_str(),
                             ingredient.quantity.dimension().base_unit(),
                             thousandths(ingredient.quantity)?
+                        ],
+                    )
+                    .map_err(boxed)?;
+            }
+            for (position, byproduct) in (0i64..).zip(recipe.byproducts()) {
+                self.connection
+                    .execute(
+                        "INSERT INTO byproducts \
+                         (recipe, position, product, category, unit, thousandths) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![
+                            recipe.name().as_str(),
+                            position,
+                            byproduct.product.as_str(),
+                            byproduct.category.as_str(),
+                            byproduct.quantity.dimension().base_unit(),
+                            thousandths(byproduct.quantity)?
                         ],
                     )
                     .map_err(boxed)?;

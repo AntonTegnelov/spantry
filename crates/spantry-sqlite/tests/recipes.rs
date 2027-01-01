@@ -1,3 +1,4 @@
+use spantry_domain::inventory::InventoryError;
 use spantry_domain::recipe::{Cookbook, Ingredient, Recipe, RecipeError, RecipeName, Tag};
 use spantry_sqlite::SqliteStore;
 
@@ -102,4 +103,42 @@ fn a_dish_can_leave_the_rotation() {
     cookbook.remove_from_rotation(&name("chili")).unwrap();
 
     assert_eq!(cookbook.rotation().unwrap(), vec![]);
+}
+
+#[test]
+fn a_recipe_reads_back_with_its_byproducts() {
+    let cookbook = cookbook();
+    let chili = recipe("Chili", vec![Tag::Batch])
+        .with_byproducts(vec!["½ dl baconfett (condiments)".parse().unwrap()])
+        .unwrap();
+
+    cookbook.add(chili.clone()).unwrap();
+
+    assert_eq!(cookbook.recipe(&name("chili")).unwrap(), chili);
+}
+
+#[test]
+fn a_byproduct_needs_a_category_that_keeps_in_the_fridge() {
+    let cookbook = cookbook();
+    let with = |byproduct: &str| {
+        recipe("Chili", vec![Tag::Batch])
+            .with_byproducts(vec![byproduct.parse().unwrap()])
+            .unwrap()
+    };
+
+    let unknown = cookbook.add(with("½ dl baconfett (fett)"));
+    let pantry_only = cookbook.add(with("1 dl ströbröd (dry goods)"));
+
+    assert!(matches!(
+        unknown,
+        Err(RecipeError::Inventory(
+            InventoryError::UnknownCategory { .. }
+        ))
+    ));
+    assert!(matches!(
+        pantry_only,
+        Err(RecipeError::Inventory(
+            InventoryError::MissingShelfLife { .. }
+        ))
+    ));
 }

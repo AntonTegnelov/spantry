@@ -20,6 +20,7 @@ spantry took-out smör --from freezer
 spantry shelf-life list
 spantry conversion set ägg "1 st" "60 g"
 spantry recipe add chili -p 6 -t batch -i "500 g köttfärs" -i "2 st gul lök" -i "½ tsk salt"
+spantry recipe add "bacon och ägg" -p 2 -t solo -i "140 g bacon" -b "½ dl baconfett (condiments)"
 spantry rotation add chili
 spantry plan new --portions 10
 spantry shop

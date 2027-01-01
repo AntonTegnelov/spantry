@@ -81,6 +81,7 @@ impl<E: std::error::Error + 'static> From<E> for Failure {
 fn hint(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
     use spantry_domain::inventory::InventoryError;
     use spantry_domain::kitchen::KitchenError;
+    use spantry_domain::recipe::RecipeError;
 
     let inventory = match error.downcast_ref::<KitchenError>() {
         Some(KitchenError::NoPlan) => return Some("make one with `spantry plan new --portions N`"),
@@ -88,7 +89,10 @@ fn hint(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
             return Some("add a dish with `spantry rotation add`");
         }
         Some(KitchenError::Inventory(inventory)) => Some(inventory),
-        _ => error.downcast_ref::<InventoryError>(),
+        _ => match error.downcast_ref::<RecipeError>() {
+            Some(RecipeError::Inventory(inventory)) => Some(inventory),
+            _ => error.downcast_ref::<InventoryError>(),
+        },
     };
     match inventory {
         Some(InventoryError::MissingShelfLife { .. }) => {

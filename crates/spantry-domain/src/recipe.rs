@@ -4,7 +4,10 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::inventory::{EmptyName, ProductName, StoreError, normalise};
+use crate::expiry::Location;
+use crate::inventory::{
+    Category, EmptyName, InventoryError, ProductName, Store, StoreError, check_keeps, normalise,
+};
 use crate::quantity::{Quantity, QuantityError};
 
 /// A recipe name, trimmed and lower-cased like a product name, because a
@@ -118,13 +121,67 @@ impl fmt::Display for Ingredient {
     }
 }
 
-/// A recipe: what it makes, for how many portions, and what goes in.
+/// Something worth keeping that cooking a recipe leaves behind, such as the
+/// fat from frying bacon. The amount is for one batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Byproduct {
+    pub product: ProductName,
+    pub quantity: Quantity,
+    /// What the product is stored under, unless it is already stored under
+    /// another category.
+    pub category: Category,
+}
+
+impl Byproduct {
+    /// Where cooking puts a by-product.
+    pub const LOCATION: Location = Location::Fridge;
+}
+
+/// Why a by-product could not be read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ByproductError {
+    #[error(transparent)]
+    Ingredient(#[from] IngredientError),
+    #[error("{0:?} names no category in parentheses, such as \"½ dl baconfett (condiments)\"")]
+    NoCategory(String),
+}
+
+impl FromStr for Byproduct {
+    type Err = ByproductError;
+
+    /// Parses an amount, a product and its category: "½ dl baconfett (condiments)".
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let no_category = || ByproductError::NoCategory(text.to_owned());
+        let (made, category) = text
+            .trim_end()
+            .strip_suffix(')')
+            .and_then(|text| text.rsplit_once('('))
+            .ok_or_else(no_category)?;
+        let category = Category::new(category).map_err(|EmptyName| no_category())?;
+        let Ingredient { product, quantity } = made.parse()?;
+        Ok(Byproduct {
+            product,
+            quantity,
+            category,
+        })
+    }
+}
+
+impl fmt::Display for Byproduct {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {} ({})", self.quantity, self.product, self.category)
+    }
+}
+
+/// A recipe: what it makes, for how many portions, what goes in, and what is
+/// left over besides the dish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recipe {
     name: RecipeName,
     portions: u32,
     tags: BTreeSet<Tag>,
     ingredients: Vec<Ingredient>,
+    byproducts: Vec<Byproduct>,
 }
 
 impl Recipe {
@@ -159,7 +216,27 @@ impl Recipe {
             portions,
             tags,
             ingredients,
+            byproducts: Vec::new(),
         })
+    }
+
+    /// The same recipe, leaving `byproducts` behind.
+    ///
+    /// # Errors
+    /// [`RecipeError::DuplicateByproduct`] when a product is listed twice, or
+    /// [`RecipeError::ByproductIsTheDish`] when one has the recipe's name.
+    pub fn with_byproducts(self, byproducts: Vec<Byproduct>) -> Result<Self, RecipeError> {
+        let dish = self.name.as_product();
+        let mut seen = BTreeSet::new();
+        for byproduct in &byproducts {
+            if byproduct.product == dish {
+                return Err(RecipeError::ByproductIsTheDish(dish));
+            }
+            if !seen.insert(&byproduct.product) {
+                return Err(RecipeError::DuplicateByproduct(byproduct.product.clone()));
+            }
+        }
+        Ok(Recipe { byproducts, ..self })
     }
 
     #[must_use]
@@ -183,6 +260,18 @@ impl Recipe {
     }
 
     #[must_use]
+    pub fn byproducts(&self) -> &[Byproduct] {
+        &self.byproducts
+    }
+
+    #[must_use]
+    pub fn uses(&self, product: &ProductName) -> bool {
+        self.ingredients
+            .iter()
+            .any(|ingredient| &ingredient.product == product)
+    }
+
+    #[must_use]
     pub fn is_batch_dish(&self) -> bool {
         self.tags.contains(&Tag::Batch)
     }
@@ -199,6 +288,10 @@ pub enum RecipeError {
     NoIngredients,
     #[error("{0} is listed twice; give it once with the total amount")]
     DuplicateIngredient(ProductName),
+    #[error("the by-product {0} is listed twice; give it once with the total amount")]
+    DuplicateByproduct(ProductName),
+    #[error("{0} is the dish itself, not a by-product of it")]
+    ByproductIsTheDish(ProductName),
     #[error("there is already a recipe called {0}")]
     AlreadyExists(RecipeName),
     #[error("no recipe called {0}")]
@@ -207,6 +300,8 @@ pub enum RecipeError {
     NotABatchDish(RecipeName),
     #[error("{0} is not in the rotation")]
     NotInRotation(RecipeName),
+    #[error(transparent)]
+    Inventory(#[from] InventoryError),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -275,16 +370,22 @@ pub struct Cookbook<S> {
     store: S,
 }
 
-impl<S: RecipeStore> Cookbook<S> {
+impl<S: Store + RecipeStore> Cookbook<S> {
     pub fn new(store: S) -> Self {
         Cookbook { store }
     }
 
     /// # Errors
-    /// [`RecipeError::AlreadyExists`] when the name is taken.
+    /// [`RecipeError::AlreadyExists`] when the name is taken, or
+    /// [`RecipeError::Inventory`] when a by-product's category is unknown or
+    /// has no shelf life where by-products are put.
     pub fn add(&self, recipe: Recipe) -> Result<Recipe, RecipeError> {
         if self.store.recipe(recipe.name())?.is_some() {
             return Err(RecipeError::AlreadyExists(recipe.name));
+        }
+        let shelf_lives = self.store.shelf_lives()?;
+        for byproduct in &recipe.byproducts {
+            check_keeps(&byproduct.category, Byproduct::LOCATION, &shelf_lives)?;
         }
         self.store.insert_recipe(&recipe)?;
         Ok(recipe)

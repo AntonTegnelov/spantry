@@ -7,7 +7,7 @@ use clap::{Args, Subcommand};
 use spantry_domain::inventory::{Category, Clock, Store};
 use spantry_domain::kitchen::{
     CookRequest, Cooked, DEFAULT_PLAN_DAYS, Demand, Kitchen, MissingReason, Plan, PlanStore,
-    ShoppingList,
+    ShoppingList, StoredByproduct,
 };
 use spantry_domain::recipe::{RecipeName, RecipeStore};
 
@@ -137,6 +137,24 @@ fn render_cooked(cooked: &Cooked) -> String {
             view.item.id, view.item.quantity, view.item.facts.location, view.expires_on
         )
         .expect("writing to a String cannot fail");
+    }
+    if !cooked.byproducts.is_empty() {
+        output.push_str("Left over:\n");
+        for StoredByproduct { view, used_in } in &cooked.byproducts {
+            let item = &view.item;
+            let used_in = if used_in.is_empty() {
+                String::new()
+            } else {
+                let names: Vec<&str> = used_in.iter().map(RecipeName::as_str).collect();
+                format!("; use it in {}", names.join(", "))
+            };
+            writeln!(
+                output,
+                "  #{} {} {} in the {}, expires {}{used_in}",
+                item.id, item.quantity, item.product, item.facts.location, view.expires_on
+            )
+            .expect("writing to a String cannot fail");
+        }
     }
     if !cooked.missing.is_empty() {
         output.push_str("Not taken from stock:\n");
