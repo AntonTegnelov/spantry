@@ -1,6 +1,16 @@
-# Athenus contract (proposal)
+# Athenus contract
 
-Status: a proposal, not agreed. It joins what Spantry asked of Athenus with what Athenus asked of Spantry, and Anton has not approved it. Step 7 of [plan.md](plan.md) starts once Anton and the Athenus side have settled it. The field names below are Spantry's suggestion; Athenus owns its API, and Spantry adapts behind its `Calendar` trait.
+Status: Anton finds this way of connecting a good starting point to try out (1 January 2027). It goes through the integration system that Athenus is building, and how that system works is not known here yet. Step 7 of [plan.md](plan.md) starts once the questions at the end are answered.
+
+## Spantry is an ordinary connector
+
+Spantry connects to Athenus the way any other app does. It is like an official connector and nothing beyond that: Athenus has no route, permission, item kind or rule that exists for Spantry alone.
+
+So this document says two things: what Spantry wants to exchange, and how it would look if Athenus' system allows it. The routes, field names and JSON below are examples of the content, not a request for an API. Athenus' integration system decides the form, and Spantry adapts to it behind its `Calendar` trait. What the system does not offer to every connector, Spantry does without:
+
+- **Without meal demand:** Spantry works it out from what a connector may read, if that is enough, or Anton enters it with `--portions` as today.
+- **Without menus on an event:** the menu stays in Spantry, and the cooking task names the dishes.
+- **Without flexible tasks:** the cooking goes in at a time that Spantry picks, or stays in Spantry's plan.
 
 ## The split
 
@@ -8,11 +18,13 @@ Athenus owns time and demand: who is home, which meals are needed, and when ther
 
 ## The trust boundary
 
-Athenus and Spantry are separate apps, and this link sets the pattern for later integrations, some with apps Anton does not control. So each side assumes the other may one day be compromised, and the link gives each side only what the feature needs.
+Athenus and Spantry are separate apps, and other connectors will come from people Anton does not control. So each side assumes the other may one day be compromised, and the link gives each side only what the feature needs.
 
-- **One direction of calls.** Spantry calls Athenus. Athenus never calls Spantry, holds no Spantry credential, and Spantry exposes nothing to it.
-- **One token.** Athenus issues Spantry one token, kept in Spantry's vault. It can do exactly two things: read the meals feed, and write items into the one calendar Athenus made for that token. It cannot read raw events, other calendars, names, or anything else.
-- **Aggregates only.** The feed carries counts and kinds per meal, never names, guest lists, places or event titles.
+- **One direction of calls.** Spantry calls Athenus. Athenus never calls Spantry, holds no Spantry credential, and Spantry exposes nothing to it. If connectors are called by Athenus instead, Spantry gives Athenus a client key of its own, and this section is worked out again first.
+- **The narrowest access.** Of the permissions a connector can ask for, Spantry asks only for reading the meals and writing its own items. It does not want raw events, other calendars or names.
+- **Aggregates only.** The meals carry counts and kinds, never names, guest lists, places or event titles.
+
+The rest of this section describes that access. It is checked again against the permissions that Athenus' system really has.
 
 What each side can read and write in the other:
 
@@ -21,14 +33,14 @@ What each side can read and write in the other:
 | Spantry in Athenus | The meals feed: per date and meal, the kind, the number of eaters, the meal time, a party's opaque id, and how far ahead the feed is firm. | Cooking tasks and party menus, in its own calendar only, and withdrawals of its own items. |
 | Athenus in Spantry | Nothing. | Nothing. |
 
-The worst a compromised Spantry can do to Athenus, through the token:
+The worst a compromised Spantry can do to Athenus, through its access:
 
 - flood its own calendar with tasks that crowd the week Athenus plans around;
 - put misleading text in task titles and menus, which Anton reads;
 - withdraw its own items;
 - learn, from the feed, the household's daily schedule for the firm days: when meals are eaten, which lunches are packed (workdays), and which days nobody eats at home. Together these say when the home is empty.
 
-It cannot read, change or delete any other calendar, event or person in Athenus. What Athenus should do so that this stays the worst: cap the number and size of items per token, show integration text as plain text (no links or markup), let a flexible task never move a fixed event, keep the feed to the days ahead with no history, and remove a token's calendar at once when the token is revoked.
+It cannot read, change or delete any other calendar, event or person in Athenus. For this to stay the worst, the system would for every connector cap the number and size of items, show their text as plain text (no links or markup), let a flexible task never move a fixed event, keep the meals to the days ahead with no history, and remove a connector's items at once when it is disconnected.
 
 The worst a compromised Athenus can do to Spantry, through the feed:
 
@@ -74,7 +86,7 @@ When the feed changes after a plan was made, Spantry shows the plan as out of da
 
 ## 2. Cooking tasks: Spantry writes to Athenus
 
-When a plan is saved, each planned cooking goes to Athenus through the integration API (`POST /v1/ingest`) as a flexible task, which Athenus places around the rest of the week.
+When a plan is saved, each planned cooking goes to Athenus as a flexible task, which Athenus places around the rest of the week.
 
 ```json
 {
@@ -94,7 +106,7 @@ When a plan is saved, each planned cooking goes to Athenus through the integrati
 - When a cooking is done or drops out of the plan, Spantry withdraws its task.
 - Spantry syncs by sending its whole wanted set after every plan change and every cooking. The wanted set includes the party menus (section 3), so a sync reads the feed first; when the feed cannot be read, the sync is skipped rather than sent without the parties. A failed or skipped sync is finished by the next one.
 
-That last point needs one thing from Athenus: either the ingest call replaces the whole set of items in the token's calendar, or the token can list the keys it has written. With neither, Spantry would have to keep its own record of what Athenus holds, which drifts. A full replace is the simpler of the two.
+That last point needs one thing from the integration system: either a write replaces the whole set of the connector's items, or the connector can list the keys it has written. With neither, Spantry would have to keep its own record of what Athenus holds, which drifts. A full replace is the simpler of the two.
 
 ## 3. Dinner parties
 
@@ -116,18 +128,30 @@ Athenus shows it with the party. Spantry rewrites it whenever the menu changes, 
 
 ## Reachability
 
-Spantry needs a network path to Athenus's ingest API and meals feed, and Athenus needs none to Spantry. This waits on the hosting decision in step 5.
+Spantry needs a network path to Athenus, and Athenus needs none to Spantry. Spantry runs in a container of its own on the home server, on the tailnet, with outbound HTTPS. Opening the path is part of the installation.
 
 ## Failure
 
 - `spantry plan new --portions N` keeps working without Athenus. Without `--portions`, the demand comes from the feed; if Athenus cannot be reached or the feed is refused, planning fails with an error that says why and suggests `--portions`. It never reuses an earlier feed.
 - A failed sync of tasks or menus never blocks planning or cooking; the next sync finishes it.
 
-## Open questions for Athenus
+## Questions for Athenus
 
-- Ingest: does a call replace the token's whole set, or can the token list its keys (section 2)? What does a withdraw look like, and does ingest take a batch?
-- Does ingest take a `menu` item hung on an event id, or should the menu go in some other way?
-- The feed: is it read with the same token as ingest, or through its own address? Which route and format, given that it follows Athenus's other feeds?
-- Can the feed carry `time` per meal? Spantry needs it for `latest_by`.
-- How far ahead is the feed usually firm? A weekly plan needs about seven days.
-- Should a finished cooking stay in the calendar as done, rather than be withdrawn?
+About the integration system:
+
+1. How does a connector connect: does it call Athenus, does Athenus call it, or does it run inside Athenus? Over what, such as HTTP or MCP, and is there a description or an SDK to build against?
+2. How does a connector get its access, and which permissions can it ask for? Can one read only the meals and write only its own items?
+3. What can a connector write? Is there a task with a duration, an earliest start and a deadline that Athenus places by itself, or only events at a fixed time?
+4. Does a resend with the same key replace an item? Can a connector replace its whole set at once, or list what it has written? How does it withdraw an item, and can a finished task stay as done?
+5. What limits apply to the number, size and rate of items?
+6. Is there a way to try a connector without touching Anton's real calendar?
+
+About what Spantry wants to exchange:
+
+7. Will a connector be able to read meal demand: per date and meal, whether it is eaten at home, packed, away or a party, for how many, and at what time? If not, what can a connector read that says so?
+8. How far ahead is that usually firm? A weekly plan needs about seven days.
+9. Can a connector attach text, such as a menu, to an event that it did not create? If so, how does it learn the event's id?
+
+About the plan:
+
+10. When is the system ready to build against, and which of its parts are settled?

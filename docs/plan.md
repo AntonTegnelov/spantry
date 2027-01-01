@@ -101,7 +101,7 @@ Receipt photos through a vision model (works for every store, including paper IC
 
 ### 7. Athenus integration
 
-Read meal demand from the Athenus meals feed (workdays, evenings away, guests) instead of entering it by hand, and write cooking back as flexible tasks. Dinner parties: a menu in Spantry, written to Athenus on the party's event. Spantry calls Athenus and never the reverse. Needs the Athenus API contract agreed first, in both repositories; [athenus-contract.md](athenus-contract.md) is the Spantry side's proposal.
+Read meal demand from the Athenus meals feed (workdays, evenings away, guests) instead of entering it by hand, and write cooking back as flexible tasks. Dinner parties: a menu in Spantry, written to Athenus on the party's event. It goes through the integration system that Athenus is building, as an ordinary connector with no special status. [athenus-contract.md](athenus-contract.md) says what Spantry wants to exchange. Building starts when the questions at its end are answered.
 
 ### 8. Speech and sensors
 
@@ -119,4 +119,4 @@ Building Mathem into Spantry, so that an order starts by itself when food runs l
 
 ## Open questions
 
-- Athenus: the open questions at the end of [athenus-contract.md](athenus-contract.md). Settled at the start of step 7, together with the Athenus side.
+- Athenus: how its integration system works, as the numbered questions at the end of [athenus-contract.md](athenus-contract.md). Needed before step 7.
