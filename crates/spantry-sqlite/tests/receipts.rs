@@ -27,6 +27,10 @@ struct Scripted {
 }
 
 impl ReceiptReader for Scripted {
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "the prepared answer is there at once"
+    )]
     async fn read(&self, _: &Photo, _: &Vocabulary, care: Care) -> Result<Reading, ReaderError> {
         self.asked.lock().unwrap().push(care);
         Ok(self.readings.lock().unwrap().remove(0))
@@ -115,21 +119,21 @@ fn amount(text: &str) -> Quantity {
     text.parse().unwrap()
 }
 
-fn food(name: &str, kind: &str, count: u32, pack: Option<&str>) -> Option<Food> {
-    Some(Food {
+fn food(name: &str, kind: &str, count: u32, pack: Option<&str>) -> Food {
+    Food {
         product: product(name),
         category: Some(category(kind)),
         count: NonZeroU32::new(count).unwrap(),
         pack: pack.map(amount),
         location: Some(Location::Fridge),
-    })
+    }
 }
 
-fn line(printed: &str, ore: i64, food: Option<Food>) -> ReadLine {
+fn line(printed: &str, ore: i64, food: impl Into<Option<Food>>) -> ReadLine {
     ReadLine {
         printed: printed.to_owned(),
         price: Ore(ore),
-        food,
+        food: food.into(),
     }
 }
 
@@ -154,7 +158,7 @@ fn known_food_is_stocked_new_food_waits_and_the_rest_is_skipped() {
     let (taken_in, asked) = home.take(vec![reading(vec![
         line("MJÖLK 1,5L", 3980, food("mjölk", "dairy", 2, Some("1,5 l"))),
         line("FETAOST", 2990, food("fetaost", "cheese", 1, Some("150 g"))),
-        line("PANT", 200, None),
+        line("PANT", 200, None::<Food>),
     ])]);
 
     assert!(!taken_in.known);
@@ -164,7 +168,7 @@ fn known_food_is_stocked_new_food_waits_and_the_rest_is_skipped() {
         [LineState::Stocked, LineState::Waiting, LineState::Skipped]
     );
     assert_eq!(home.stock("mjölk"), ["1 l fridge", "3 l fridge"]);
-    assert!(home.stock("fetaost").is_empty());
+    assert_eq!(home.stock("fetaost"), [""; 0]);
 }
 
 #[test]
@@ -222,7 +226,7 @@ fn the_same_photo_or_purchase_is_taken_in_once() {
     let (same_photo, asked) = home.take_photo(1, vec![]).unwrap();
     let (same_purchase, _) = home.take_photo(2, vec![bought]).unwrap();
 
-    assert!(asked.is_empty());
+    assert_eq!(asked, []);
     assert!(same_photo.known && same_purchase.known);
     assert_eq!(same_photo.receipt, first.receipt);
     assert_eq!(same_purchase.receipt, first.receipt);
@@ -256,7 +260,8 @@ fn an_answer_is_asked_for_once() {
     let (second, _) = home.take(vec![reading(vec![feta(3)])]);
 
     assert!(matches!(refused, Err(ReceiptError::QuantityNeeded(_))));
-    assert_eq!(states(&changed), [LineState::Stocked]);
+    // The other line with the same text follows the answer.
+    assert_eq!(states(&changed), [LineState::Stocked, LineState::Stocked]);
     assert_eq!(states(&second.receipt.lines), [LineState::Stocked]);
     assert_eq!(
         home.stock("fetaost"),
@@ -272,7 +277,10 @@ fn a_skipped_text_stays_out_until_it_is_accepted() {
     let id = first.receipt.lines[0].id;
 
     home.receipts().skip(id).unwrap();
-    let (second, _) = home.take(vec![reading(vec![candy(), line("PÅSE", 300, None)])]);
+    let (second, _) = home.take(vec![reading(vec![
+        candy(),
+        line("PÅSE", 300, None::<Food>),
+    ])]);
     let accepted = home.receipts().accept(id, Answer::default()).unwrap();
     let again = home.receipts().accept(id, Answer::default());
 
@@ -292,7 +300,7 @@ fn a_photo_of_something_else_stores_nothing() {
     let refused = home.take_photo(1, vec![reading(vec![])]);
 
     assert!(matches!(refused, Err(ReceiptError::NothingBought)));
-    assert!(home.receipts().waiting().unwrap().is_empty());
+    assert_eq!(home.receipts().waiting().unwrap(), []);
 }
 
 #[test]

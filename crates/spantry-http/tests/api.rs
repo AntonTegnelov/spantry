@@ -26,6 +26,10 @@ impl Clock for FixedClock {
 struct OneCheese;
 
 impl ReceiptReader for OneCheese {
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "the prepared answer is there at once"
+    )]
     async fn read(&self, _: &Photo, _: &Vocabulary, _: Care) -> Result<Reading, ReaderError> {
         let line = |printed: &str, price, food| ReadLine {
             printed: printed.to_owned(),
@@ -568,11 +572,17 @@ async fn a_receipt_is_taken_in_and_its_waiting_line_answered() {
 
     let (created, receipt) = send_photo(&api, &photo).await;
     let (repeated, _) = send_photo(&api, &photo).await;
-    let (_, waiting) = call(&api, "GET", "/receipt-lines", None).await;
+    let (_, waiting) = call(&api, Method::GET, "/receipt-lines", None).await;
     let id = &waiting[0]["id"];
     let accept = format!("/receipt-lines/{id}/accept");
-    let (_, accepted) = call(&api, "POST", &accept, Some(json!({"category": "cheese"}))).await;
-    let (_, items) = call(&api, "GET", "/items", None).await;
+    let (_, accepted) = call(
+        &api,
+        Method::POST,
+        &accept,
+        Some(json!({"category": "dairy"})),
+    )
+    .await;
+    let (_, items) = call(&api, Method::GET, "/items", None).await;
 
     assert_eq!((created, repeated), (StatusCode::CREATED, StatusCode::OK));
     assert_eq!(receipt["lines"][0]["state"], "skipped");
